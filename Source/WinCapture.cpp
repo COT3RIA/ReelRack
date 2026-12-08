@@ -36,7 +36,7 @@ struct Screen::Impl
 Screen::Screen() : impl (new Impl()) {}
 Screen::~Screen() { impl->release(); }
 
-const uint8_t* Screen::grab (int width, int height, bool fill)
+const uint8_t* Screen::grab (int width, int height, bool fill, double ax, double ay, double aw, double ah)
 {
     // real pixels even when Windows display scaling is above 100%
     SetThreadDpiAwarenessContext (DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -61,7 +61,10 @@ const uint8_t* Screen::grab (int width, int height, bool fill)
         s.h = height;
     }
 
-    const int sw = GetSystemMetrics (SM_CXSCREEN), sh = GetSystemMetrics (SM_CYSCREEN);
+    const int fullW = GetSystemMetrics (SM_CXSCREEN), fullH = GetSystemMetrics (SM_CYSCREEN);
+    const int left = (int) (ax * fullW), top = (int) (ay * fullH);
+    int sw = (int) (aw * fullW), sh = (int) (ah * fullH);
+    if (sw < 2 || sh < 2) { sw = fullW; sh = fullH; }
     int sx = 0, sy = 0, cw = sw, ch = sh, dx = 0, dy = 0, dw = width, dh = height;
 
     if (fill)
@@ -79,7 +82,7 @@ const uint8_t* Screen::grab (int width, int height, bool fill)
     SetStretchBltMode (s.memory, HALFTONE);
     SetBrushOrgEx (s.memory, 0, 0, nullptr);
 
-    if (! StretchBlt (s.memory, dx, dy, dw, dh, s.screen, sx, sy, cw, ch, SRCCOPY | CAPTUREBLT))
+    if (! StretchBlt (s.memory, dx, dy, dw, dh, s.screen, left + sx, top + sy, cw, ch, SRCCOPY | CAPTUREBLT))
         return nullptr;
 
     GdiFlush();

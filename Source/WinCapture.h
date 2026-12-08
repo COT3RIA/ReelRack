@@ -7,13 +7,13 @@
 
 namespace win
 {
-    // Primary screen scaled into a top-down BGRA buffer of width x height
+    // Part of the primary screen (fractions 0..1) scaled into a top-down BGRA buffer of width x height
     class Screen
     {
     public:
         Screen();
         ~Screen();
-        const uint8_t* grab (int width, int height, bool fill);
+        const uint8_t* grab (int width, int height, bool fill, double ax, double ay, double aw, double ah);
     private:
         struct Impl;
         std::unique_ptr<Impl> impl;
