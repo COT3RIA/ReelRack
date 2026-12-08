@@ -82,8 +82,26 @@ const uint8_t* Screen::grab (int width, int height, bool fill, double ax, double
     SetStretchBltMode (s.memory, HALFTONE);
     SetBrushOrgEx (s.memory, 0, 0, nullptr);
 
-    if (! StretchBlt (s.memory, dx, dy, dw, dh, s.screen, left + sx, top + sy, cw, ch, SRCCOPY | CAPTUREBLT))
+    if (! StretchBlt (s.memory, dx, dy, dw, dh, s.screen, left + sx, top + sy, cw, ch, SRCCOPY))
         return nullptr;
+
+    // BitBlt does not include the mouse pointer, so draw it into the frame
+    CURSORINFO cursor = {};
+    cursor.cbSize = sizeof (cursor);
+    if (GetCursorInfo (&cursor) && cursor.flags == CURSOR_SHOWING)
+    {
+        ICONINFO icon = {};
+        if (GetIconInfo (cursor.hCursor, &icon))
+        {
+            const double scale = (double) dw / (double) cw;
+            const int x = dx + (int) ((cursor.ptScreenPos.x - (int) icon.xHotspot - left - sx) * scale);
+            const int y = dy + (int) ((cursor.ptScreenPos.y - (int) icon.yHotspot - top - sy) * scale);
+            const int size = (int) (GetSystemMetrics (SM_CXCURSOR) * (scale > 1.0 ? scale : 1.0));
+            DrawIconEx (s.memory, x, y, cursor.hCursor, size, size, 0, nullptr, DI_NORMAL);
+            if (icon.hbmMask != nullptr)  DeleteObject (icon.hbmMask);
+            if (icon.hbmColor != nullptr) DeleteObject (icon.hbmColor);
+        }
+    }
 
     GdiFlush();
     return static_cast<const uint8_t*> (s.bits);

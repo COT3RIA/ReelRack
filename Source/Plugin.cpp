@@ -2,6 +2,7 @@
 #include <juce_video/juce_video.h>
 #include "Recorder.h"
 #include "WinCapture.h"
+#include "Themes.h"
 
 namespace
 {
@@ -93,6 +94,7 @@ public:
     bool editorOpen = false;
     std::atomic<bool> sync { false }, hostPlaying { false };
     int editorWidth = 360;
+    int theme = 1;
 
     // screen area as fractions of the primary display
     void setArea (juce::Rectangle<double> a) { const juce::ScopedLock sl (lock); area = a; }
@@ -120,7 +122,9 @@ public:
     void openCamera (const juce::String& name)
     {
         closeCamera();
+        gotFrame = false;
         lastFrameMs = juce::Time::getMillisecondCounter();
+        if (! recording) status = "Opening camera...";
         const auto names = juce::CameraDevice::getAvailableDevices();
         if (names.isEmpty()) { status = "No cameras found"; return; }
         const int index = juce::jmax (0, names.indexOf (name));
@@ -135,6 +139,7 @@ public:
                 if (safe == nullptr || generation != safe->openGeneration) return;
                 if (owned == nullptr) { safe->status = "Camera error: " + error; return; }
                 safe->camera = std::move (owned);
+                safe->lastFrameMs = juce::Time::getMillisecondCounter();
                 safe->camera->addListener (safe.get());
             },
             320, 240, 1280, 720, true);
@@ -216,9 +221,11 @@ private:
         wasPlaying = playing;
         poll();
 
+        if (gotFrame && status == "Opening camera...") status = "Ready";
+
         // reconnect a webcam that stopped sending frames
         const auto silent = juce::Time::getMillisecondCounter() - lastFrameMs.load();
-        if (! useVideo && (editorOpen || recording || sync) && silent > (camera != nullptr ? 3000u : 8000u))
+        if (! useVideo && (editorOpen || recording || sync) && silent > (gotFrame ? 4000u : 20000u)) // slow cameras need time for the first frame
             openCamera (cameraName);
     }
 
@@ -238,6 +245,7 @@ private:
     {
         auto copy = image.createCopy();
         lastFrameMs = juce::Time::getMillisecondCounter();
+        gotFrame = true;
         const juce::ScopedLock sl (lock);
         cameraFrame = copy;
     }
@@ -329,6 +337,7 @@ private:
     std::atomic<bool> recording { false };
     std::atomic<int> session { 0 };
     std::atomic<juce::uint32> lastFrameMs { 0 };
+    std::atomic<bool> gotFrame { false };
     juce::Rectangle<double> area { 0.0, 0.0, 1.0, 1.0 };
     bool byTransport = false, wasPlaying = false;
     int openGeneration = 0;
@@ -384,6 +393,7 @@ public:
         x.setAttribute ("aw", a.getWidth()); x.setAttribute ("ah", a.getHeight());
         x.setAttribute ("sync", engine.sync.load());
         x.setAttribute ("size", engine.editorWidth);
+        x.setAttribute ("theme", engine.theme);
         copyXmlToBinary (x, m);
     }
     void setStateInformation (const void* d, int n) override
@@ -399,6 +409,7 @@ public:
             engine.setArea ({ x->getDoubleAttribute ("ax"), x->getDoubleAttribute ("ay"),
                               x->getDoubleAttribute ("aw", 1.0), x->getDoubleAttribute ("ah", 1.0) });
             engine.sync = x->getBoolAttribute ("sync");
+            engine.theme = juce::jlimit (0, 4, x->getIntAttribute ("theme", 1));
             engine.editorWidth = juce::jlimit (270, 720, x->getIntAttribute ("size", 360));
         }
     }
@@ -473,8 +484,22 @@ class Editor : public juce::AudioProcessorEditor, private juce::Timer
 public:
     explicit Editor (Processor& p) : AudioProcessorEditor (p), engine (p.engine)
     {
+        look.load (engine.theme);
+        setLookAndFeel (&look);
+        addAndMakeVisible (panel);
         for (auto* c : items())
-            addAndMakeVisible (c);
+            panel.addAndMakeVisible (c);
+
+        themes.addItemList (ThemeLook::names(), 1);
+        themes.setSelectedId (engine.theme + 1, juce::dontSendNotification);
+        themes.onChange = [this]
+        {
+            engine.theme = themes.getSelectedId() - 1;
+            look.load (engine.theme);
+            sendLookAndFeelChange();
+            repaint();
+        };
+        record.setName ("record");
 
         source.addItemList ({ "Webcam", "My video" }, 1);
         source.setSelectedId (engine.useVideo ? 2 : 1, juce::dontSendNotification);
@@ -529,10 +554,7 @@ public:
         record.onClick = [this] { engine.isRecording() ? engine.stopRecording() : engine.startRecording(); };
         status.setJustificationType (juce::Justification::centred);
 
-        for (auto* b : { &reload, &choose, &selectArea, &fullScreen, &record })
-            b->setColour (juce::TextButton::buttonColourId, juce::Colour (0x80000000));
-        for (auto* b : { &source, &cameras, &position })
-            b->setColour (juce::ComboBox::backgroundColourId, juce::Colour (0x80000000));
+        offset.setTextBoxStyle (juce::Slider::TextBoxRight, false, 44, 24);
 
         const int width = engine.editorWidth;
         setResizable (true, true);
@@ -542,7 +564,7 @@ public:
         startTimerHz (20);
     }
 
-    ~Editor() override { stopTimer(); picker.reset(); engine.close(); }
+    ~Editor() override { stopTimer(); picker.reset(); setLookAndFeel (nullptr); engine.close(); }
 
     void paint (juce::Graphics& g) override
     {
@@ -551,12 +573,6 @@ public:
         if (image.isValid())
             g.drawImage (image, getLocalBounds().toFloat());
 
-        if (visibleControls)
-        {
-            g.setColour (juce::Colour (0x8c000000));
-            g.fillRoundedRectangle (panel.toFloat(), 10.0f);
-            g.fillRoundedRectangle (bottom.toFloat(), 10.0f);
-        }
         if (engine.isRecording())
         {
             g.setColour (juce::Colours::red);
@@ -564,40 +580,42 @@ public:
         }
     }
 
+    // the panel is laid out at the theme size (360x470) and scaled with the window
     void resized() override
     {
         engine.editorWidth = getWidth();
-        panel = getLocalBounds().reduced (8).removeFromTop (8 * 30 + 12);
-        auto r = panel.reduced (6);
-        auto row = [&r] { return r.removeFromTop (30).reduced (0, 2); };
-        auto pair = [&row] (juce::Component& a, juce::Component& b)
-        {
-            auto line = row();
-            a.setBounds (line.removeFromLeft (line.getWidth() / 2).withTrimmedRight (2));
-            b.setBounds (line.withTrimmedLeft (2));
-        };
-        source.setBounds (row());
-        pair (cameras, reload);
-        choose.setBounds (row());
-        position.setBounds (row());
-        pair (selectArea, fullScreen);
-        fill.setBounds (row());
-        sync.setBounds (row());
-        auto line = row();
-        offsetLabel.setBounds (line.removeFromLeft (110));
-        offset.setBounds (line);
+        const float scale = (float) (getWidth() - 12) / 360.0f;
+        panel.setBounds (0, 0, 360, 470);
+        panel.setTransform (juce::AffineTransform::scale (scale).translated (6.0f, 6.0f));
 
-        bottom = getLocalBounds().reduced (8).removeFromBottom (76).withTrimmedBottom (14);
-        auto b = bottom.reduced (6, 4);
-        record.setBounds (b.removeFromTop (32));
-        status.setBounds (b);
+        source.setBounds (16, 36, 328, 32);
+        cameras.setBounds (16, 76, 210, 32);
+        reload.setBounds (232, 76, 112, 32);
+        choose.setBounds (16, 116, 328, 32);
+        position.setBounds (16, 156, 328, 32);
+        selectArea.setBounds (16, 196, 160, 32);
+        fullScreen.setBounds (184, 196, 160, 32);
+        fill.setBounds (16, 242, 328, 24);
+        sync.setBounds (16, 268, 328, 24);
+        offsetLabel.setBounds (12, 304, 130, 24);
+        offset.setBounds (140, 304, 204, 24);
+        record.setBounds (16, 346, 328, 36);
+        themes.setBounds (16, 390, 328, 32);
+        status.setBounds (16, 426, 328, 26);
     }
 
 private:
+    struct Panel : public juce::Component
+    {
+        explicit Panel (ThemeLook& l) : theme (l) {}
+        void paint (juce::Graphics& g) override { theme.draw (g, "window_panel", getLocalBounds().toFloat()); }
+        ThemeLook& theme;
+    };
+
     std::vector<juce::Component*> items()
     {
         return { &source, &cameras, &reload, &choose, &position, &selectArea, &fullScreen,
-                 &fill, &sync, &offsetLabel, &offset, &record, &status };
+                 &fill, &sync, &offsetLabel, &offset, &record, &themes, &status };
     }
 
     void refreshCameras()
@@ -611,26 +629,27 @@ private:
     void timerCallback() override
     {
         const bool show = isMouseOver (true) || source.isPopupActive() || cameras.isPopupActive()
-                          || position.isPopupActive() || offset.isMouseButtonDown();
+                          || position.isPopupActive() || themes.isPopupActive() || offset.isMouseButtonDown();
         if (show != visibleControls)
         {
             visibleControls = show;
-            for (auto* c : items())
-                c->setVisible (show);
+            panel.setVisible (show);
         }
         record.setButtonText (engine.isRecording() ? "STOP" : "RECORD");
+        record.setToggleState (engine.isRecording(), juce::dontSendNotification);
         status.setText (engine.status, juce::dontSendNotification);
         repaint();
     }
 
     Engine& engine;
-    juce::ComboBox source, cameras, position;
+    ThemeLook look;
+    Panel panel { look };
+    juce::ComboBox source, cameras, position, themes;
     juce::TextButton reload { "Reload camera" }, choose { "Choose video file..." }, selectArea { "Select area" },
                      fullScreen { "Full screen" }, record { "RECORD" };
     juce::ToggleButton fill { "Crop screen to fill" }, sync { "Record with DAW Play" };
     juce::Slider offset { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::Label offsetLabel, status;
-    juce::Rectangle<int> panel, bottom;
     bool visibleControls = true;
     std::unique_ptr<juce::FileChooser> chooser;
     std::unique_ptr<AreaPicker> picker;
