@@ -13,8 +13,8 @@ jobs:
       - run: cmake --build build --config Release --parallel
       - uses: actions/upload-artifact@v4
         with:
-          name: VertiCam-${{ runner.os }}
-          path: build/VertiCam_artefacts/Release/
+          name: ReelRack-${{ runner.os }}
+          path: build/ReelRack_artefacts/Release/
 
       - name: Windows installer
         if: runner.os == 'Windows'
@@ -25,17 +25,17 @@ jobs:
           Copy-Item $ff.FullName .\ffmpeg.exe
           @'
           [Setup]
-          AppName=VertiCam
+          AppName=ReelRack
           AppVersion=0.1.0
-          DefaultDirName={commonpf}\VertiCam
+          DefaultDirName={commonpf}\ReelRack
           DisableDirPage=yes
           ArchitecturesAllowed=x64compatible
           ArchitecturesInstallIn64BitMode=x64compatible
           PrivilegesRequired=admin
           OutputDir=installer
-          OutputBaseFilename=VertiCam-Setup
+          OutputBaseFilename=ReelRack-Setup
           [Files]
-          Source: "build\VertiCam_artefacts\Release\VST3\VertiCam.vst3\*"; DestDir: "{commoncf64}\VST3\VertiCam.vst3"; Flags: recursesubdirs ignoreversion
+          Source: "build\ReelRack_artefacts\Release\VST3\ReelRack.vst3\*"; DestDir: "{commoncf64}\VST3\ReelRack.vst3"; Flags: recursesubdirs ignoreversion
           Source: "ffmpeg.exe"; DestDir: "C:\ffmpeg\bin"; Flags: onlyifdoesntexist uninsneveruninstall
           '@ | Set-Content installer.iss
           $iscc = Get-ChildItem "C:\Program Files (x86)\Inno Setup*\ISCC.exe", "C:\Program Files\Inno Setup*\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -44,5 +44,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:
-          name: VertiCam-Setup
-          path: installer/VertiCam-Setup.exe
+          name: ReelRack-Setup
+          path: installer/ReelRack-Setup.exe
