@@ -1,19 +1,19 @@
-# VertiCam (первая версия)
+# ReelRack (первая версия)
 Видео 1080x1920: экран 3/5, камера или своё видео 2/5, звук с DAW.
 
 ## Сборка
 1. Создай репозиторий на github.com.
 2. Загрузи туда всё содержимое этой папки. Папка `.github` скрытая: если она не загрузилась,
    нажми Add file -> Create new file, назови `.github/workflows/build.yml` и вставь содержимое.
-3. Вкладка Actions -> build -> дождись зелёной галочки -> скачай VertiCam-Windows или VertiCam-macOS.
+3. Вкладка Actions -> build -> дождись зелёной галочки -> скачай ReelRack-Windows или ReelRack-macOS.
 
 ## Установка
 1. Установи FFmpeg. Windows: распакуй так, чтобы был C:\ffmpeg\bin\ffmpeg.exe. macOS: `brew install ffmpeg`.
-2. Windows: VertiCam.vst3 -> C:\Program Files\Common Files\VST3
-   macOS: VertiCam.vst3 -> /Library/Audio/Plug-Ins/VST3 (AU -> .../Components)
+2. Windows: ReelRack.vst3 -> C:\Program Files\Common Files\VST3
+   macOS: ReelRack.vst3 -> /Library/Audio/Plug-Ins/VST3 (AU -> .../Components)
    Если macOS блокирует: `xattr -cr <путь к плагину>`
 3. Поставь плагин последним на мастер-канал, выбери источник, нажми RECORD.
-Файлы: Видео (Movies)/VertiCam.
+Файлы: Видео (Movies)/ReelRack.
 
 ## Ограничения
 - Записывается весь основной экран, а не только окно DAW.

@@ -53,7 +53,7 @@ public:
 
     bool previewing = false;
     const File previewFile = File::getSpecialLocation (File::tempDirectory)
-                                 .getChildFile ("verticam_" + Uuid().toString() + ".jpg");
+                                 .getChildFile ("reelrack_" + Uuid().toString() + ".jpg");
 
     void startPreview() { if (! recording) { stopPreview(); launch (true); } }
     void stopPreview()
@@ -86,7 +86,7 @@ public:
         if (useVideo && ! File (videoPath).existsAsFile()) { status = "Choose a video file first"; return; }
         if (! useVideo && camera.isEmpty()) { status = "Choose a camera first"; return; }
 
-        auto dir = File::getSpecialLocation (File::userMoviesDirectory).getChildFile ("VertiCam");
+        auto dir = File::getSpecialLocation (File::userMoviesDirectory).getChildFile ("ReelRack");
         dir.createDirectory();
         previewFile.deleteFile();
         auto name = Time::getCurrentTime().formatted ("%Y-%m-%d_%H-%M-%S");
@@ -126,7 +126,13 @@ public:
         c.addArray ({ "-map", "[p]", "-f", "image2", "-update", "1", "-atomic_writing", "1",
                       "-q:v", "5", previewFile.getFullPathName() });
 
-        if (! ffmpeg.start (c, 0)) { status = "FFmpeg not found"; return; }
+        // diagnostics: FFmpeg writes ffmpeg-*.log into Movies/ReelRack
+        c.insert (1, "-report");
+        const auto oldDir = File::getCurrentWorkingDirectory();
+        dir.setAsCurrentWorkingDirectory();
+        const bool started = ffmpeg.start (c, 0);
+        oldDir.setAsCurrentWorkingDirectory();
+        if (! started) { status = "FFmpeg not found"; return; }
         if (previewOnly) { previewing = true; status = "Preview"; return; }
         recording = true;
         waited = 0;
@@ -161,7 +167,7 @@ public:
             if (p.start (c, 0) && p.waitForProcessToFinish (600000) && p.getExitCode() == 0)
                 MessageManager::callAsync ([out] { out.revealToUser(); });
         });
-        status = "Saving to Movies/VertiCam";
+        status = "Saving to Movies/ReelRack";
     }
 
     void prepareToPlay (double sr, int) override { sampleRate = sr; }
@@ -180,7 +186,7 @@ public:
 
     AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
-    const String getName() const override { return "VertiCam"; }
+    const String getName() const override { return "ReelRack"; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     double getTailLengthSeconds() const override { return 0; }
@@ -192,7 +198,7 @@ public:
 
     void getStateInformation (MemoryBlock& m) override
     {
-        XmlElement x ("VertiCam");
+        XmlElement x ("ReelRack");
         x.setAttribute ("camera", camera);   x.setAttribute ("video", videoPath);
         x.setAttribute ("useVideo", useVideo); x.setAttribute ("camOnTop", camOnTop);
         x.setAttribute ("fill", fill);       x.setAttribute ("offset", offsetMs);
