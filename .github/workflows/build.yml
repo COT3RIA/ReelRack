@@ -1,48 +1,51 @@
-name: build
-on: [push, workflow_dispatch]
+name: Build ReelRec
+
+on:
+  push:
+  workflow_dispatch:
+
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - run: cmake -B build -DCMAKE_BUILD_TYPE=Release
-      - run: cmake --build build --config Release --parallel
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ReelRack-${{ runner.os }}
-          path: build/ReelRack_artefacts/Release/
+    name: Build (Windows)
+    runs-on: windows-latest
 
-      - name: Windows installer
-        if: runner.os == 'Windows'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Get FFmpeg
         shell: pwsh
         run: |
-          choco install innosetup ffmpeg -y --no-progress
+          choco install ffmpeg -y --no-progress
           $ff = Get-ChildItem C:\ProgramData\chocolatey\lib\ffmpeg -Recurse -Filter ffmpeg.exe | Select-Object -First 1
           Copy-Item $ff.FullName .\ffmpeg.exe
-          @'
-          [Setup]
-          AppName=ReelRack
-          AppVersion=0.1.0
-          DefaultDirName={commonpf}\ReelRack
-          DisableDirPage=yes
-          ArchitecturesAllowed=x64compatible
-          ArchitecturesInstallIn64BitMode=x64compatible
-          PrivilegesRequired=admin
-          OutputDir=installer
-          OutputBaseFilename=ReelRack-Setup
-          [Files]
-          Source: "build\ReelRack_artefacts\Release\VST3\ReelRack.vst3\*"; DestDir: "{commoncf64}\VST3\ReelRack.vst3"; Flags: recursesubdirs ignoreversion
-          Source: "ffmpeg.exe"; DestDir: "C:\ffmpeg\bin"; Flags: onlyifdoesntexist uninsneveruninstall
-          '@ | Set-Content installer.iss
-          $iscc = Get-ChildItem "C:\Program Files (x86)\Inno Setup*\ISCC.exe", "C:\Program Files\Inno Setup*\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-          & $iscc.FullName installer.iss
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-      - uses: actions/upload-artifact@v4
-        if: runner.os == 'Windows'
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc "installer\windows\ReelRec.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload plugin files
+        uses: actions/upload-artifact@v4
         with:
-          name: ReelRack-Setup
-          path: installer/ReelRack-Setup.exe
+          name: ReelRec-Windows
+          path: build/ReelRec_artefacts/Release/VST3
+          if-no-files-found: error
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReelRec-Installer-Windows
+          path: installer_out/*
+          if-no-files-found: error
