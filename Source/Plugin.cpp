@@ -29,6 +29,32 @@ namespace
     }
 }
 
+// Media Foundation cannot play GIF, so FFmpeg turns it into a small MP4 once
+static juce::File gifToVideo (const juce::File& gif)
+{
+    auto folder = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("ReelRack");
+    folder.createDirectory();
+    auto mp4 = folder.getChildFile (gif.getFileNameWithoutExtension() + "_"
+                   + juce::String::toHexString (gif.getFullPathName().hashCode64()
+                                                + gif.getLastModificationTime().toMilliseconds()) + ".mp4");
+    if (mp4.getSize() > 0) return mp4;
+
+    juce::File ffmpeg ("C:\\ffmpeg\\bin\\ffmpeg.exe");
+    juce::StringArray command { ffmpeg.existsAsFile() ? ffmpeg.getFullPathName() : juce::String ("ffmpeg"),
+                                "-y", "-loglevel", "error", "-nostdin", "-i", gif.getFullPathName(),
+                                "-vf", "scale=720:-2:flags=lanczos", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                                "-an", mp4.getFullPathName() };
+    juce::ChildProcess process;
+    if (process.start (command))
+    {
+        process.readAllProcessOutput();
+        process.waitForProcessToFinish (30000);
+        if (process.getExitCode() == 0 && mp4.getSize() > 0) return mp4;
+    }
+    mp4.deleteFile();
+    return {};
+}
+
 // Turns the recorded AVI into MP4 with FFmpeg; the AVI stays if that fails
 class Converter : public juce::Thread
 {
@@ -94,7 +120,7 @@ public:
     bool editorOpen = false;
     std::atomic<bool> sync { false }, hostPlaying { false };
     int editorWidth = 360;
-    int theme = 1;
+    int theme = 5;
 
     // screen area as fractions of the primary display
     void setArea (juce::Rectangle<double> a) { const juce::ScopedLock sl (lock); area = a; }
@@ -409,7 +435,7 @@ public:
             engine.setArea ({ x->getDoubleAttribute ("ax"), x->getDoubleAttribute ("ay"),
                               x->getDoubleAttribute ("aw", 1.0), x->getDoubleAttribute ("ah", 1.0) });
             engine.sync = x->getBoolAttribute ("sync");
-            engine.theme = juce::jlimit (0, 4, x->getIntAttribute ("theme", 1));
+            engine.theme = juce::jlimit (0, 5, x->getIntAttribute ("theme", 5));
             engine.editorWidth = juce::jlimit (270, 720, x->getIntAttribute ("size", 360));
         }
     }
@@ -512,15 +538,19 @@ public:
 
         choose.onClick = [this]
         {
-            chooser = std::make_unique<juce::FileChooser> ("Video", juce::File(), "*.mp4;*.mov;*.wmv;*.avi");
+            chooser = std::make_unique<juce::FileChooser> ("Video", juce::File(), "*.mp4;*.mov;*.wmv;*.avi;*.gif");
             chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                 [this] (const juce::FileChooser& fc)
                 {
-                    if (fc.getResult().existsAsFile())
+                    auto picked = fc.getResult();
+                    if (! picked.existsAsFile()) return;
+                    if (picked.hasFileExtension ("gif"))
                     {
-                        engine.setVideoPath (fc.getResult().getFullPathName());
-                        source.setSelectedId (2);
+                        picked = gifToVideo (picked);
+                        if (picked == juce::File()) { engine.status = "Could not open this GIF"; return; }
                     }
+                    engine.setVideoPath (picked.getFullPathName());
+                    source.setSelectedId (2);
                 });
         };
 
@@ -608,7 +638,7 @@ private:
     struct Panel : public juce::Component
     {
         explicit Panel (ThemeLook& l) : theme (l) {}
-        void paint (juce::Graphics& g) override { theme.draw (g, "window_panel", getLocalBounds().toFloat()); }
+        void paint (juce::Graphics& g) override { theme.drawPanel (g, getLocalBounds().toFloat()); }
         ThemeLook& theme;
     };
 
@@ -645,7 +675,7 @@ private:
     ThemeLook look;
     Panel panel { look };
     juce::ComboBox source, cameras, position, themes;
-    juce::TextButton reload { "Reload camera" }, choose { "Choose video file..." }, selectArea { "Select area" },
+    juce::TextButton reload { "Reload camera" }, choose { "Choose video or GIF..." }, selectArea { "Select area" },
                      fullScreen { "Full screen" }, record { "RECORD" };
     juce::ToggleButton fill { "Crop screen to fill" }, sync { "Record with DAW Play" };
     juce::Slider offset { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };

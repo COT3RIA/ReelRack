@@ -7,7 +7,7 @@
 class ThemeLook : public juce::LookAndFeel_V4
 {
 public:
-    static juce::StringArray names() { return { "Studio hardware", "VHS", "Brutalism", "Aqua glass", "Retro terminal" }; }
+    static juce::StringArray names() { return { "Studio hardware", "VHS", "Brutalism", "Aqua glass", "Retro terminal", "Soft studio" }; }
 
     void load (int index)
     {
@@ -16,12 +16,14 @@ public:
                                      { "vhs",       0xffefe4cf, 0xffd8412f, true  },
                                      { "brutalism", 0xffffffff, 0xffc6f432, false },
                                      { "aqua",      0xffffffff, 0xff4f9cf0, false },
-                                     { "terminal",  0xffaef0c6, 0xff5fd38a, true  } };
-        const auto& t = info[juce::jlimit (0, 4, index)];
+                                     { "terminal",  0xffaef0c6, 0xff5fd38a, true  },
+                                     { "soft",      0xff1c1c1e, 0xffff7a12, false } };
+        const auto& t = info[juce::jlimit (0, 5, index)];
         folder = t.folder;
         text = juce::Colour (t.text);
         accent = juce::Colour (t.accent);
         mono = t.mono;
+        soft = (index == 5);
         images.clear();
 
         setColour (juce::TextButton::textColourOffId, text);
@@ -32,7 +34,7 @@ public:
         setColour (juce::Slider::textBoxTextColourId, text);
         setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
         setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-        setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff141414));
+        setColour (juce::PopupMenu::backgroundColourId, soft ? juce::Colour (0xfff0f0f2) : juce::Colour (0xff141414));
     }
 
     juce::Image image (const juce::String& name)
@@ -59,6 +61,7 @@ public:
 
     void draw (juce::Graphics& g, const juce::String& name, juce::Rectangle<float> area)
     {
+        if (soft) return;
         g.setOpacity (1.0f);
         g.drawImage (image (name), area);
     }
@@ -66,7 +69,8 @@ public:
     juce::Font font() const
     {
         return juce::Font (juce::FontOptions (mono ? juce::Font::getDefaultMonospacedFontName()
-                                                   : juce::Font::getDefaultSansSerifFontName(), 13.0f, juce::Font::plain));
+                                                   : juce::Font::getDefaultSansSerifFontName(), 13.0f,
+                                      soft ? juce::Font::bold : juce::Font::plain));
     }
 
     juce::Font getTextButtonFont (juce::TextButton&, int) override { return font(); }
@@ -77,6 +81,24 @@ public:
     void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down) override
     {
         const auto area = b.getLocalBounds().toFloat();
+        if (soft)
+        {
+            if (b.getName() == "record")
+            {
+                if (b.getToggleState())
+                    g.setColour (juce::Colour (0xff1c1c1e));
+                else
+                    g.setGradientFill (juce::ColourGradient (juce::Colour (down ? 0xffff9a40 : over ? 0xffffc283 : 0xffffb066), 0.0f, area.getY(),
+                                                             juce::Colour (0xffff6a00), 0.0f, area.getBottom(), false));
+                g.fillRoundedRectangle (area, 12.0f);
+                return;
+            }
+            g.setColour (juce::Colour (! b.isEnabled() ? 0xffe0e0e2 : down ? 0xffd2d2d6 : over ? 0xfff2f2f4 : 0xffe6e6e8));
+            g.fillRoundedRectangle (area, 10.0f);
+            g.setColour (juce::Colour (0x14000000));
+            g.drawRoundedRectangle (area.reduced (0.5f), 10.0f, 1.0f);
+            return;
+        }
         if (b.getName() == "record")
         {
             draw (g, juce::String ("button_record_") + (b.getToggleState() ? "recording" : down ? "pressed" : over ? "hover" : "normal"), area);
@@ -89,6 +111,20 @@ public:
 
     void drawComboBox (juce::Graphics& g, int width, int height, bool, int, int, int, int, juce::ComboBox& box) override
     {
+        if (soft)
+        {
+            const juce::Rectangle<float> area (0.0f, 0.0f, (float) width, (float) height);
+            g.setColour (juce::Colour (box.isPopupActive() ? 0xffd8d8dc : box.isMouseOver (true) ? 0xfff2f2f4 : 0xffe6e6e8));
+            g.fillRoundedRectangle (area, 10.0f);
+            g.setColour (juce::Colour (0x14000000));
+            g.drawRoundedRectangle (area.reduced (0.5f), 10.0f, 1.0f);
+            juce::Path arrow;
+            arrow.addTriangle ((float) width - 22.0f, (float) height * 0.5f - 3.0f, (float) width - 12.0f, (float) height * 0.5f - 3.0f,
+                               (float) width - 17.0f, (float) height * 0.5f + 3.5f);
+            g.setColour (text);
+            g.fillPath (arrow);
+            return;
+        }
         const juce::String size = width >= 300 ? "wide" : "mid";
         draw (g, "dropdown_" + size + "_" + (box.isPopupActive() ? "open" : box.isMouseOver (true) ? "hover" : "normal"),
               { 0.0f, 0.0f, (float) width, (float) height });
@@ -102,6 +138,12 @@ public:
 
     void drawPopupMenuBackground (juce::Graphics& g, int width, int height) override
     {
+        if (soft)
+        {
+            g.setColour (juce::Colour (0xfff0f0f2));
+            g.fillRoundedRectangle (0.0f, 0.0f, (float) width, (float) height, 10.0f);
+            return;
+        }
         g.fillAll (juce::Colour (0xff141414));
         draw (g, "dropdown_menu_bg", { 0.0f, 0.0f, (float) width, (float) height });
     }
@@ -109,7 +151,12 @@ public:
     void drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<int>& area, bool, bool, bool highlighted, bool ticked,
                             bool, const juce::String& itemText, const juce::String&, const juce::Drawable*, const juce::Colour*) override
     {
-        if (highlighted || ticked)
+        if (soft && (highlighted || ticked))
+        {
+            g.setColour (juce::Colour (0xffdcdce0));
+            g.fillRoundedRectangle (area.toFloat().reduced (3.0f, 1.0f), 6.0f);
+        }
+        else if (highlighted || ticked)
             draw (g, "dropdown_menu_item_hover", area.toFloat().reduced (3.0f, 0.0f));
         g.setColour (text);
         g.setFont (font());
@@ -119,6 +166,24 @@ public:
     void drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool over, bool) override
     {
         const float y = ((float) b.getHeight() - 16.0f) * 0.5f;
+        if (soft)
+        {
+            const juce::Rectangle<float> box (0.0f, y, 16.0f, 16.0f);
+            g.setColour (b.getToggleState() ? juce::Colour (0xff1c1c1e) : juce::Colour (over ? 0xfff6f6f8 : 0xffe6e6e8));
+            g.fillRoundedRectangle (box, 5.0f);
+            g.setColour (juce::Colour (0x22000000));
+            g.drawRoundedRectangle (box.reduced (0.5f), 5.0f, 1.0f);
+            if (b.getToggleState())
+            {
+                juce::Path tick;
+                tick.startNewSubPath (3.5f, y + 8.5f);
+                tick.lineTo (6.5f, y + 11.5f);
+                tick.lineTo (12.5f, y + 4.5f);
+                g.setColour (accent);
+                g.strokePath (tick, juce::PathStrokeType (2.2f));
+            }
+        }
+        else
         draw (g, juce::String (b.getToggleState() ? "checkbox_on" : "checkbox_off") + (over ? "_hover" : ""), { 0.0f, y, 16.0f, 16.0f });
         g.setColour (text);
         g.setFont (font());
@@ -131,6 +196,19 @@ public:
                            juce::Slider::SliderStyle, juce::Slider& slider) override
     {
         const float centre = (float) y + (float) height * 0.5f;
+        if (soft)
+        {
+            const juce::Rectangle<float> bar ((float) x, centre - 3.0f, (float) width, 6.0f);
+            g.setColour (juce::Colour (0xffc6c6ca));
+            g.fillRoundedRectangle (bar, 3.0f);
+            g.setColour (accent);
+            g.fillRoundedRectangle (bar.withRight (pos), 3.0f);
+            g.setColour (juce::Colour (0x30000000));
+            g.fillEllipse (pos - 8.0f, centre - 7.0f, 16.0f, 16.0f);
+            g.setColour (slider.isMouseButtonDown() ? juce::Colour (0xffe2e2e6) : juce::Colours::white);
+            g.fillEllipse (pos - 8.0f, centre - 8.0f, 16.0f, 16.0f);
+            return;
+        }
         const juce::Rectangle<float> track ((float) x - 6.0f, centre - 3.0f, (float) width + 12.0f, 6.0f);
         draw (g, "slider_track", track);
         {
@@ -145,14 +223,41 @@ public:
     void drawLabel (juce::Graphics& g, juce::Label& label) override
     {
         if (dynamic_cast<juce::Slider*> (label.getParentComponent()) != nullptr)
-            draw (g, "input_field", label.getLocalBounds().toFloat());
+        {
+            if (soft)
+            {
+                g.setColour (juce::Colour (0xffe6e6e8));
+                g.fillRoundedRectangle (label.getLocalBounds().toFloat(), 8.0f);
+            }
+            else
+                draw (g, "input_field", label.getLocalBounds().toFloat());
+        }
         LookAndFeel_V4::drawLabel (g, label);
+    }
+
+    void drawPanel (juce::Graphics& g, juce::Rectangle<float> area)
+    {
+        if (! soft) { draw (g, "window_panel", area); return; }
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xf2dcdcde), 0.0f, area.getY(),
+                                                 juce::Colour (0xf2c9c9cc), 0.0f, area.getBottom(), false));
+        g.fillRoundedRectangle (area, 20.0f);
+        g.setColour (juce::Colour (0x40ffffff));
+        g.drawRoundedRectangle (area.reduced (0.5f), 20.0f, 1.0f);
+    }
+
+    void drawButtonText (juce::Graphics& g, juce::TextButton& b, bool over, bool down) override
+    {
+        if (! soft) { LookAndFeel_V4::drawButtonText (g, b, over, down); return; }
+        const bool recording = b.getName() == "record" && b.getToggleState();
+        g.setColour ((recording ? accent : text).withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.4f));
+        g.setFont (font());
+        g.drawText (b.getName() == "record" ? b.getButtonText().toUpperCase() : b.getButtonText(), b.getLocalBounds(), juce::Justification::centred, true);
     }
 
     juce::Colour text, accent;
 
 private:
     juce::String folder;
-    bool mono = true;
+    bool mono = true, soft = false;
     std::map<juce::String, juce::Image> images;
 };
