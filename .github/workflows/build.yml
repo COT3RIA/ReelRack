@@ -19,6 +19,15 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
 
+      - name: Stage plugin
+        shell: pwsh
+        run: |
+          $v = Get-ChildItem build -Recurse -Directory -Filter *.vst3 | Select-Object -First 1
+          if (-not $v) { throw "No .vst3 found in build" }
+          Write-Host "Found: $($v.FullName)"
+          New-Item -ItemType Directory -Force stage | Out-Null
+          Copy-Item $v.FullName stage\ReelRec.vst3 -Recurse
+
       - name: Get FFmpeg
         shell: pwsh
         run: |
@@ -40,7 +49,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ReelRec-Windows
-          path: build/ReelRec_artefacts/Release/VST3
+          path: stage
           if-no-files-found: error
 
       - name: Upload installer
