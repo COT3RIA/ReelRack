@@ -25,14 +25,14 @@ namespace
 
     juce::File outputFolder()
     {
-        return juce::File::getSpecialLocation (juce::File::userMoviesDirectory).getChildFile ("ReelRack");
+        return juce::File::getSpecialLocation (juce::File::userMoviesDirectory).getChildFile ("ReelRec");
     }
 }
 
 // Media Foundation cannot play GIF, so FFmpeg turns it into a small MP4 once
 static juce::File gifToVideo (const juce::File& gif)
 {
-    auto folder = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("ReelRack");
+    auto folder = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("ReelRec");
     folder.createDirectory();
     auto mp4 = folder.getChildFile (gif.getFileNameWithoutExtension() + "_"
                    + juce::String::toHexString (gif.getFullPathName().hashCode64()
@@ -59,7 +59,7 @@ static juce::File gifToVideo (const juce::File& gif)
 class Converter : public juce::Thread
 {
 public:
-    Converter() : juce::Thread ("ReelRack mp4") {}
+    Converter() : juce::Thread ("ReelRec mp4") {}
     ~Converter() override { stopThread (-1); }
 
     void convert (const juce::File& aviFile) { stopThread (-1); source = aviFile; result = 0; startThread(); }
@@ -102,7 +102,7 @@ private:
 class Engine : private juce::Thread, private juce::CameraDevice::Listener, private juce::Timer
 {
 public:
-    Engine() : juce::Thread ("ReelRack composer") {}
+    Engine() : juce::Thread ("ReelRec composer") {}
     ~Engine() override
     {
         stopTimer();
@@ -121,6 +121,8 @@ public:
     std::atomic<bool> sync { false }, hostPlaying { false };
     int editorWidth = 360;
     int theme = 5;
+    bool pinned = false;
+    int language = juce::SystemStats::getUserLanguage().startsWithIgnoreCase ("ru") ? 1 : 0;
 
     // screen area as fractions of the primary display
     void setArea (juce::Rectangle<double> a) { const juce::ScopedLock sl (lock); area = a; }
@@ -221,7 +223,7 @@ public:
     {
         if (const int r = converter.result.exchange (0))
         {
-            status = r == 1 ? "Saved MP4 to Videos/ReelRack" : "Saved AVI to Videos/ReelRack (FFmpeg failed)";
+            status = r == 1 ? "Saved MP4 to Videos/ReelRec" : "Saved AVI to Videos/ReelRec (FFmpeg failed)";
             outputFolder().startAsProcess();
         }
     }
@@ -395,7 +397,7 @@ public:
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
-    const juce::String getName() const override { return "ReelRack"; }
+    const juce::String getName() const override { return "ReelRec"; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     double getTailLengthSeconds() const override { return 0; }
@@ -407,7 +409,7 @@ public:
 
     void getStateInformation (juce::MemoryBlock& m) override
     {
-        juce::XmlElement x ("ReelRack");
+        juce::XmlElement x ("ReelRec");
         x.setAttribute ("camera", engine.cameraName);
         x.setAttribute ("video", engine.getVideoPath());
         x.setAttribute ("useVideo", engine.useVideo.load());
@@ -420,6 +422,8 @@ public:
         x.setAttribute ("sync", engine.sync.load());
         x.setAttribute ("size", engine.editorWidth);
         x.setAttribute ("theme", engine.theme);
+        x.setAttribute ("pinned", engine.pinned);
+        x.setAttribute ("lang", engine.language);
         copyXmlToBinary (x, m);
     }
     void setStateInformation (const void* d, int n) override
@@ -436,6 +440,8 @@ public:
                               x->getDoubleAttribute ("aw", 1.0), x->getDoubleAttribute ("ah", 1.0) });
             engine.sync = x->getBoolAttribute ("sync");
             engine.theme = juce::jlimit (0, 5, x->getIntAttribute ("theme", 5));
+            engine.pinned = x->getBoolAttribute ("pinned", false);
+            engine.language = juce::jlimit (0, 1, x->getIntAttribute ("lang", engine.language));
             engine.editorWidth = juce::jlimit (270, 720, x->getIntAttribute ("size", 360));
         }
     }
@@ -445,8 +451,8 @@ public:
 class AreaPicker : public juce::Component
 {
 public:
-    AreaPicker (bool keepShape, std::function<void (juce::Rectangle<double>)> callback)
-        : locked (keepShape), done (std::move (callback))
+    AreaPicker (bool keepShape, juce::String hintText, std::function<void (juce::Rectangle<double>)> callback)
+        : locked (keepShape), hint (hintText), done (std::move (callback))
     {
         setOpaque (false);
         setWantsKeyboardFocus (true);
@@ -465,7 +471,7 @@ public:
         g.setColour (juce::Colours::white);
         g.drawRect (selection, 2);
         g.setFont (22.0f);
-        g.drawText ("Drag to select the area. Esc = cancel", getLocalBounds().removeFromTop (80),
+        g.drawText (hint, getLocalBounds().removeFromTop (80),
                     juce::Justification::centred);
     }
 
@@ -501,6 +507,7 @@ private:
     }
 
     bool locked;
+    juce::String hint;
     std::function<void (juce::Rectangle<double>)> done;
     juce::Rectangle<int> selection;
 };
@@ -516,8 +523,6 @@ public:
         for (auto* c : items())
             panel.addAndMakeVisible (c);
 
-        themes.addItemList (ThemeLook::names(), 1);
-        themes.setSelectedId (engine.theme + 1, juce::dontSendNotification);
         themes.onChange = [this]
         {
             engine.theme = themes.getSelectedId() - 1;
@@ -527,8 +532,6 @@ public:
         };
         record.setName ("record");
 
-        source.addItemList ({ "Webcam", "My video" }, 1);
-        source.setSelectedId (engine.useVideo ? 2 : 1, juce::dontSendNotification);
         source.onChange = [this] { engine.useVideo = source.getSelectedId() == 2; };
 
         engine.open();
@@ -554,14 +557,13 @@ public:
                 });
         };
 
-        position.addItemList ({ "Camera at bottom", "Camera on top" }, 1);
-        position.setSelectedId (engine.camOnTop ? 2 : 1, juce::dontSendNotification);
         position.onChange = [this] { engine.camOnTop = position.getSelectedId() == 2; };
 
         selectArea.onClick = [this]
         {
             juce::Component::SafePointer<Editor> safe (this);
-            picker = std::make_unique<AreaPicker> (engine.fill.load(), [safe] (juce::Rectangle<double> result)
+            picker = std::make_unique<AreaPicker> (engine.fill.load(),
+                tr ("Drag to select the area. Esc = cancel", "Выделите область мышью. Esc = отмена"), [safe] (juce::Rectangle<double> result)
             {
                 if (safe == nullptr) return;
                 if (! result.isEmpty()) safe->engine.setArea (result);
@@ -576,7 +578,6 @@ public:
         sync.setToggleState (engine.sync, juce::dontSendNotification);
         sync.onClick = [this] { engine.sync = sync.getToggleState(); };
 
-        offsetLabel.setText ("Audio offset, ms", juce::dontSendNotification);
         offset.setRange (-2000, 2000, 10);
         offset.setValue (engine.offsetMs, juce::dontSendNotification);
         offset.onValueChange = [this] { engine.offsetMs = (int) offset.getValue(); };
@@ -585,6 +586,12 @@ public:
         status.setJustificationType (juce::Justification::centred);
 
         offset.setTextBoxStyle (juce::Slider::TextBoxRight, false, 44, 24);
+
+        pin.setClickingTogglesState (true);
+        pin.setToggleState (engine.pinned, juce::dontSendNotification);
+        pin.onClick = [this] { engine.pinned = pin.getToggleState(); };
+        lang.onClick = [this] { engine.language = 1 - engine.language; applyLanguage(); };
+        applyLanguage();
 
         const int width = engine.editorWidth;
         setResizable (true, true);
@@ -618,6 +625,8 @@ public:
         panel.setBounds (0, 0, 360, 470);
         panel.setTransform (juce::AffineTransform::scale (scale).translated (6.0f, 6.0f));
 
+        lang.setBounds (16, 8, 112, 24);
+        pin.setBounds (232, 8, 112, 24);
         source.setBounds (16, 36, 328, 32);
         cameras.setBounds (16, 76, 210, 32);
         reload.setBounds (232, 76, 112, 32);
@@ -645,7 +654,61 @@ private:
     std::vector<juce::Component*> items()
     {
         return { &source, &cameras, &reload, &choose, &position, &selectArea, &fullScreen,
-                 &fill, &sync, &offsetLabel, &offset, &record, &themes, &status };
+                 &fill, &sync, &offsetLabel, &offset, &record, &themes, &status, &pin, &lang };
+    }
+
+    juce::String tr (const char* en, const char* ru) const
+    {
+        return engine.language == 1 ? juce::String::fromUTF8 (ru) : juce::String (en);
+    }
+
+    juce::String translateStatus (const juce::String& s) const
+    {
+        if (engine.language != 1) return s;
+        static const std::pair<const char*, const char*> table[] = {
+            { "Ready", "Готово" }, { "REC", "ЗАПИСЬ" }, { "Opening camera...", "Открываю камеру..." },
+            { "No cameras found", "Камеры не найдены" },
+            { "Wait, saving the previous video", "Подождите, сохраняется предыдущее видео" },
+            { "No DAW audio yet, press Play once", "Звука DAW пока нет: один раз нажмите Play" },
+            { "Write error (disk full?)", "Ошибка записи (нет места на диске?)" },
+            { "Making MP4...", "Делаю MP4..." },
+            { "Saved MP4 to Videos/ReelRec", "MP4 сохранён в Видео/ReelRec" },
+            { "Saved AVI to Videos/ReelRec (FFmpeg failed)", "AVI сохранён в Видео/ReelRec (FFmpeg не сработал)" },
+            { "Could not open this GIF", "Не удалось открыть этот GIF" } };
+        for (const auto& e : table)
+            if (s == e.first) return juce::String::fromUTF8 (e.second);
+        if (s.startsWith ("Camera error: "))
+            return juce::String::fromUTF8 ("Ошибка камеры: ") + s.fromFirstOccurrenceOf (": ", false, false);
+        return s;
+    }
+
+    // all captions in the chosen language; also called when the language button is pressed
+    void applyLanguage()
+    {
+        source.clear (juce::dontSendNotification);
+        source.addItem (tr ("Webcam", "Веб-камера"), 1);
+        source.addItem (tr ("My video", "Моё видео"), 2);
+        source.setSelectedId (engine.useVideo ? 2 : 1, juce::dontSendNotification);
+
+        position.clear (juce::dontSendNotification);
+        position.addItem (tr ("Camera at bottom", "Камера снизу"), 1);
+        position.addItem (tr ("Camera on top", "Камера сверху"), 2);
+        position.setSelectedId (engine.camOnTop ? 2 : 1, juce::dontSendNotification);
+
+        themes.clear (juce::dontSendNotification);
+        themes.addItemList (ThemeLook::names (engine.language), 1);
+        themes.setSelectedId (engine.theme + 1, juce::dontSendNotification);
+
+        reload.setButtonText (tr ("Reload camera", "Перезапуск камеры"));
+        choose.setButtonText (tr ("Choose video or GIF...", "Выбрать видео или GIF..."));
+        selectArea.setButtonText (tr ("Select area", "Выбрать область"));
+        fullScreen.setButtonText (tr ("Full screen", "Весь экран"));
+        fill.setButtonText (tr ("Crop screen to fill", "Обрезать экран по рамке"));
+        sync.setButtonText (tr ("Record with DAW Play", "Запись вместе с Play в DAW"));
+        offsetLabel.setText (tr ("Audio offset, ms", "Сдвиг звука, мс"), juce::dontSendNotification);
+        pin.setButtonText (tr ("Pin", "Закрепить"));
+        lang.setButtonText (tr ("Language: EN", "Язык: RU"));
+        repaint();
     }
 
     void refreshCameras()
@@ -658,16 +721,16 @@ private:
     // controls are shown only while the mouse is over the plugin
     void timerCallback() override
     {
-        const bool show = isMouseOver (true) || source.isPopupActive() || cameras.isPopupActive()
+        const bool show = engine.pinned || isMouseOver (true) || source.isPopupActive() || cameras.isPopupActive()
                           || position.isPopupActive() || themes.isPopupActive() || offset.isMouseButtonDown();
         if (show != visibleControls)
         {
             visibleControls = show;
             panel.setVisible (show);
         }
-        record.setButtonText (engine.isRecording() ? "STOP" : "RECORD");
+        record.setButtonText (engine.isRecording() ? tr ("STOP", "СТОП") : tr ("RECORD", "ЗАПИСЬ"));
         record.setToggleState (engine.isRecording(), juce::dontSendNotification);
-        status.setText (engine.status, juce::dontSendNotification);
+        status.setText (translateStatus (engine.status), juce::dontSendNotification);
         repaint();
     }
 
@@ -675,6 +738,7 @@ private:
     ThemeLook look;
     Panel panel { look };
     juce::ComboBox source, cameras, position, themes;
+    juce::TextButton pin { "Pin" }, lang { "Language" };
     juce::TextButton reload { "Reload camera" }, choose { "Choose video or GIF..." }, selectArea { "Select area" },
                      fullScreen { "Full screen" }, record { "RECORD" };
     juce::ToggleButton fill { "Crop screen to fill" }, sync { "Record with DAW Play" };

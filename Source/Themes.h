@@ -7,7 +7,17 @@
 class ThemeLook : public juce::LookAndFeel_V4
 {
 public:
-    static juce::StringArray names() { return { "Studio hardware", "VHS", "Brutalism", "Aqua glass", "Retro terminal", "Soft studio" }; }
+    static juce::StringArray names (int language = 0)
+    {
+        juce::StringArray list;
+        if (language == 1)
+            for (auto* n : { "Студийный хардвер", "Плёнка / VHS", "Минимал-брутализм", "Матовое стекло Aqua", "Ретро-терминал", "Мягкая студия" })
+                list.add (juce::String::fromUTF8 (n));
+        else
+            for (auto* n : { "Studio hardware", "VHS", "Brutalism", "Aqua glass", "Retro terminal", "Soft studio" })
+                list.add (n);
+        return list;
+    }
 
     void load (int index)
     {
@@ -81,6 +91,8 @@ public:
     void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down) override
     {
         const auto area = b.getLocalBounds().toFloat();
+        const bool toggledOn = b.getToggleState() && b.getName() != "record"; // pin button
+        down = down || toggledOn;
         if (soft)
         {
             if (b.getName() == "record")
@@ -93,7 +105,7 @@ public:
                 g.fillRoundedRectangle (area, 12.0f);
                 return;
             }
-            g.setColour (juce::Colour (! b.isEnabled() ? 0xffe0e0e2 : down ? 0xffd2d2d6 : over ? 0xfff2f2f4 : 0xffe6e6e8));
+            g.setColour (juce::Colour (! b.isEnabled() ? 0xffe0e0e2 : toggledOn ? 0xffffc283 : down ? 0xffd2d2d6 : over ? 0xfff2f2f4 : 0xffe6e6e8));
             g.fillRoundedRectangle (area, 10.0f);
             g.setColour (juce::Colour (0x14000000));
             g.drawRoundedRectangle (area.reduced (0.5f), 10.0f, 1.0f);
