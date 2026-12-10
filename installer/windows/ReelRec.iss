@@ -5,7 +5,6 @@
 #define MyAppName "ReelRec"
 #define MyAppVersion "0.4.0"
 #define MyAppPublisher "COTERIA"
-#define ArtefactsDir "..\..\build\ReelRec_artefacts\Release"
 
 [Setup]
 AppId={{C5F0C572-AA17-4EDD-8252-E06EA92B34CA}
@@ -38,6 +37,6 @@ Type: filesandordirs; Name: "{commoncf64}\VST3\ReelRack.vst3"
 Type: filesandordirs; Name: "{commoncf64}\VST3\VertiCam.vst3"
 
 [Files]
-Source: "{#ArtefactsDir}\VST3\ReelRec.vst3\*"; DestDir: "{commoncf64}\VST3\ReelRec.vst3"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\..\stage\ReelRec.vst3\*"; DestDir: "{commoncf64}\VST3\ReelRec.vst3"; Flags: recursesubdirs createallsubdirs ignoreversion
 ; FFmpeg turns the recording into MP4 (the plugin looks for C:\ffmpeg\bin\ffmpeg.exe); an existing copy is kept
 Source: "..\..\ffmpeg.exe"; DestDir: "C:\ffmpeg\bin"; Flags: onlyifdoesntexist uninsneveruninstall
