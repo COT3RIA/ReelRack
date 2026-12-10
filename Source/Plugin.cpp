@@ -439,7 +439,7 @@ public:
             engine.setArea ({ x->getDoubleAttribute ("ax"), x->getDoubleAttribute ("ay"),
                               x->getDoubleAttribute ("aw", 1.0), x->getDoubleAttribute ("ah", 1.0) });
             engine.sync = x->getBoolAttribute ("sync");
-            engine.theme = juce::jlimit (0, 5, x->getIntAttribute ("theme", 5));
+            engine.theme = juce::jlimit (0, 6, x->getIntAttribute ("theme", 5));
             engine.pinned = x->getBoolAttribute ("pinned", false);
             engine.language = juce::jlimit (0, 1, x->getIntAttribute ("lang", engine.language));
             engine.editorWidth = juce::jlimit (270, 720, x->getIntAttribute ("size", 360));
@@ -591,6 +591,10 @@ public:
         pin.setToggleState (engine.pinned, juce::dontSendNotification);
         pin.onClick = [this] { engine.pinned = pin.getToggleState(); };
         lang.onClick = [this] { engine.language = 1 - engine.language; applyLanguage(); };
+        buildStamp.setText (juce::String ("ReelRec 0.5.0  build ") + __DATE__ + " " + __TIME__, juce::dontSendNotification);
+        buildStamp.setJustificationType (juce::Justification::centred);
+        buildStamp.setFont (juce::FontOptions (10.0f));
+        buildStamp.setAlpha (0.55f);
         applyLanguage();
 
         const int width = engine.editorWidth;
@@ -640,7 +644,8 @@ public:
         offset.setBounds (140, 304, 204, 24);
         record.setBounds (16, 346, 328, 36);
         themes.setBounds (16, 390, 328, 32);
-        status.setBounds (16, 426, 328, 26);
+        status.setBounds (16, 424, 328, 24);
+        buildStamp.setBounds (16, 450, 328, 16);
     }
 
 private:
@@ -654,7 +659,7 @@ private:
     std::vector<juce::Component*> items()
     {
         return { &source, &cameras, &reload, &choose, &position, &selectArea, &fullScreen,
-                 &fill, &sync, &offsetLabel, &offset, &record, &themes, &status, &pin, &lang };
+                 &fill, &sync, &offsetLabel, &offset, &record, &themes, &status, &pin, &lang, &buildStamp };
     }
 
     juce::String tr (const char* en, const char* ru) const
@@ -699,7 +704,7 @@ private:
         themes.addItemList (ThemeLook::names (engine.language), 1);
         themes.setSelectedId (engine.theme + 1, juce::dontSendNotification);
 
-        reload.setButtonText (tr ("Reload camera", "Перезапуск камеры"));
+        reload.setButtonText (tr ("Reload camera", "Перезапуск"));
         choose.setButtonText (tr ("Choose video or GIF...", "Выбрать видео или GIF..."));
         selectArea.setButtonText (tr ("Select area", "Выбрать область"));
         fullScreen.setButtonText (tr ("Full screen", "Весь экран"));
@@ -743,7 +748,7 @@ private:
                      fullScreen { "Full screen" }, record { "RECORD" };
     juce::ToggleButton fill { "Crop screen to fill" }, sync { "Record with DAW Play" };
     juce::Slider offset { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
-    juce::Label offsetLabel, status;
+    juce::Label offsetLabel, status, buildStamp;
     bool visibleControls = true;
     std::unique_ptr<juce::FileChooser> chooser;
     std::unique_ptr<AreaPicker> picker;

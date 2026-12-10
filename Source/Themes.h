@@ -11,10 +11,10 @@ public:
     {
         juce::StringArray list;
         if (language == 1)
-            for (auto* n : { "Студийный хардвер", "Плёнка / VHS", "Минимал-брутализм", "Матовое стекло Aqua", "Ретро-терминал", "Мягкая студия" })
+            for (auto* n : { "Студийный хардвер", "Плёнка / VHS", "Минимал-брутализм", "Матовое стекло Aqua", "Ретро-терминал", "Мягкая студия", "Мягкая студия: тёмная" })
                 list.add (juce::String::fromUTF8 (n));
         else
-            for (auto* n : { "Studio hardware", "VHS", "Brutalism", "Aqua glass", "Retro terminal", "Soft studio" })
+            for (auto* n : { "Studio hardware", "VHS", "Brutalism", "Aqua glass", "Retro terminal", "Soft studio", "Soft studio: dark" })
                 list.add (n);
         return list;
     }
@@ -27,13 +27,26 @@ public:
                                      { "brutalism", 0xffffffff, 0xffc6f432, false },
                                      { "aqua",      0xffffffff, 0xff4f9cf0, false },
                                      { "terminal",  0xffaef0c6, 0xff5fd38a, true  },
-                                     { "soft",      0xff1c1c1e, 0xffff7a12, false } };
-        const auto& t = info[juce::jlimit (0, 5, index)];
+                                     { "soft",      0xff1c1c1e, 0xffff7a12, false },
+                                     { "soft",      0xfff2f2f4, 0xffff7a12, false } };
+        const auto& t = info[juce::jlimit (0, 6, index)];
         folder = t.folder;
         text = juce::Colour (t.text);
         accent = juce::Colour (t.accent);
         mono = t.mono;
-        soft = (index == 5);
+        soft = (index >= 5);
+        pal = Palette();
+        if (index == 6)
+        {
+            auto c = [] (juce::uint32 v) { return juce::Colour (v); };
+            pal.ctrl = c (0xff2c2c30);        pal.ctrlHover = c (0xff3a3a40);   pal.ctrlDown = c (0xff1f1f22);
+            pal.ctrlOff = c (0xff252528);     pal.ctrlOn = c (0xff8a4a14);      pal.popupActive = c (0xff1f1f22);
+            pal.border = c (0x22ffffff);      pal.menuBg = c (0xff222225);      pal.menuHi = c (0xff3a3a40);
+            pal.checkOn = c (0xfff2f2f4);     pal.checkOff = c (0xff2c2c30);    pal.checkOffHover = c (0xff3a3a40);
+            pal.checkBorder = c (0x33ffffff); pal.trackBg = c (0xff48484e);     pal.thumbShadow = c (0x50000000);
+            pal.thumb = c (0xffe8e8ea);       pal.thumbDown = c (0xffbdbdc2);   pal.panelTop = c (0xf22a2a2e);
+            pal.panelBottom = c (0xf2181819); pal.panelEdge = c (0x28ffffff);   pal.recFill = c (0xff0c0c0d);
+        }
         images.clear();
 
         setColour (juce::TextButton::textColourOffId, text);
@@ -44,7 +57,7 @@ public:
         setColour (juce::Slider::textBoxTextColourId, text);
         setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
         setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-        setColour (juce::PopupMenu::backgroundColourId, soft ? juce::Colour (0xfff0f0f2) : juce::Colour (0xff141414));
+        setColour (juce::PopupMenu::backgroundColourId, soft ? pal.menuBg : juce::Colour (0xff141414));
     }
 
     juce::Image image (const juce::String& name)
@@ -98,16 +111,16 @@ public:
             if (b.getName() == "record")
             {
                 if (b.getToggleState())
-                    g.setColour (juce::Colour (0xff1c1c1e));
+                    g.setColour (pal.recFill);
                 else
                     g.setGradientFill (juce::ColourGradient (juce::Colour (down ? 0xffff9a40 : over ? 0xffffc283 : 0xffffb066), 0.0f, area.getY(),
                                                              juce::Colour (0xffff6a00), 0.0f, area.getBottom(), false));
                 g.fillRoundedRectangle (area, 12.0f);
                 return;
             }
-            g.setColour (juce::Colour (! b.isEnabled() ? 0xffe0e0e2 : toggledOn ? 0xffffc283 : down ? 0xffd2d2d6 : over ? 0xfff2f2f4 : 0xffe6e6e8));
+            g.setColour (! b.isEnabled() ? pal.ctrlOff : toggledOn ? pal.ctrlOn : down ? pal.ctrlDown : over ? pal.ctrlHover : pal.ctrl);
             g.fillRoundedRectangle (area, 10.0f);
-            g.setColour (juce::Colour (0x14000000));
+            g.setColour (pal.border);
             g.drawRoundedRectangle (area.reduced (0.5f), 10.0f, 1.0f);
             return;
         }
@@ -126,9 +139,9 @@ public:
         if (soft)
         {
             const juce::Rectangle<float> area (0.0f, 0.0f, (float) width, (float) height);
-            g.setColour (juce::Colour (box.isPopupActive() ? 0xffd8d8dc : box.isMouseOver (true) ? 0xfff2f2f4 : 0xffe6e6e8));
+            g.setColour (box.isPopupActive() ? pal.popupActive : box.isMouseOver (true) ? pal.ctrlHover : pal.ctrl);
             g.fillRoundedRectangle (area, 10.0f);
-            g.setColour (juce::Colour (0x14000000));
+            g.setColour (pal.border);
             g.drawRoundedRectangle (area.reduced (0.5f), 10.0f, 1.0f);
             juce::Path arrow;
             arrow.addTriangle ((float) width - 22.0f, (float) height * 0.5f - 3.0f, (float) width - 12.0f, (float) height * 0.5f - 3.0f,
@@ -152,7 +165,7 @@ public:
     {
         if (soft)
         {
-            g.setColour (juce::Colour (0xfff0f0f2));
+            g.setColour (pal.menuBg);
             g.fillRoundedRectangle (0.0f, 0.0f, (float) width, (float) height, 10.0f);
             return;
         }
@@ -165,7 +178,7 @@ public:
     {
         if (soft && (highlighted || ticked))
         {
-            g.setColour (juce::Colour (0xffdcdce0));
+            g.setColour (pal.menuHi);
             g.fillRoundedRectangle (area.toFloat().reduced (3.0f, 1.0f), 6.0f);
         }
         else if (highlighted || ticked)
@@ -181,9 +194,9 @@ public:
         if (soft)
         {
             const juce::Rectangle<float> box (0.0f, y, 16.0f, 16.0f);
-            g.setColour (b.getToggleState() ? juce::Colour (0xff1c1c1e) : juce::Colour (over ? 0xfff6f6f8 : 0xffe6e6e8));
+            g.setColour (b.getToggleState() ? pal.checkOn : over ? pal.checkOffHover : pal.checkOff);
             g.fillRoundedRectangle (box, 5.0f);
-            g.setColour (juce::Colour (0x22000000));
+            g.setColour (pal.checkBorder);
             g.drawRoundedRectangle (box.reduced (0.5f), 5.0f, 1.0f);
             if (b.getToggleState())
             {
@@ -211,13 +224,13 @@ public:
         if (soft)
         {
             const juce::Rectangle<float> bar ((float) x, centre - 3.0f, (float) width, 6.0f);
-            g.setColour (juce::Colour (0xffc6c6ca));
+            g.setColour (pal.trackBg);
             g.fillRoundedRectangle (bar, 3.0f);
             g.setColour (accent);
             g.fillRoundedRectangle (bar.withRight (pos), 3.0f);
-            g.setColour (juce::Colour (0x30000000));
+            g.setColour (pal.thumbShadow);
             g.fillEllipse (pos - 8.0f, centre - 7.0f, 16.0f, 16.0f);
-            g.setColour (slider.isMouseButtonDown() ? juce::Colour (0xffe2e2e6) : juce::Colours::white);
+            g.setColour (slider.isMouseButtonDown() ? pal.thumbDown : pal.thumb);
             g.fillEllipse (pos - 8.0f, centre - 8.0f, 16.0f, 16.0f);
             return;
         }
@@ -238,7 +251,7 @@ public:
         {
             if (soft)
             {
-                g.setColour (juce::Colour (0xffe6e6e8));
+                g.setColour (pal.ctrl);
                 g.fillRoundedRectangle (label.getLocalBounds().toFloat(), 8.0f);
             }
             else
@@ -250,10 +263,10 @@ public:
     void drawPanel (juce::Graphics& g, juce::Rectangle<float> area)
     {
         if (! soft) { draw (g, "window_panel", area); return; }
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xf2dcdcde), 0.0f, area.getY(),
-                                                 juce::Colour (0xf2c9c9cc), 0.0f, area.getBottom(), false));
+        g.setGradientFill (juce::ColourGradient (pal.panelTop, 0.0f, area.getY(),
+                                                 pal.panelBottom, 0.0f, area.getBottom(), false));
         g.fillRoundedRectangle (area, 20.0f);
-        g.setColour (juce::Colour (0x40ffffff));
+        g.setColour (pal.panelEdge);
         g.drawRoundedRectangle (area.reduced (0.5f), 20.0f, 1.0f);
     }
 
@@ -270,6 +283,15 @@ public:
 
 private:
     juce::String folder;
+    struct Palette
+    {
+        juce::Colour ctrl { 0xffe6e6e8 }, ctrlHover { 0xfff2f2f4 }, ctrlDown { 0xffd2d2d6 }, ctrlOff { 0xffe0e0e2 }, ctrlOn { 0xffffc283 },
+                     popupActive { 0xffd8d8dc }, border { 0x14000000 }, menuBg { 0xfff0f0f2 }, menuHi { 0xffdcdce0 },
+                     checkOn { 0xff1c1c1e }, checkOff { 0xffe6e6e8 }, checkOffHover { 0xfff6f6f8 }, checkBorder { 0x22000000 },
+                     trackBg { 0xffc6c6ca }, thumbShadow { 0x30000000 }, thumb { 0xffffffff }, thumbDown { 0xffe2e2e6 },
+                     panelTop { 0xf2dcdcde }, panelBottom { 0xf2c9c9cc }, panelEdge { 0x40ffffff }, recFill { 0xff1c1c1e };
+    };
+    Palette pal;
     bool mono = true, soft = false;
     std::map<juce::String, juce::Image> images;
 };
