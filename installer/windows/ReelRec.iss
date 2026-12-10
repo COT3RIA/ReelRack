@@ -3,7 +3,7 @@
 ; ffmpeg.exe must lie in the repository root, the workflow puts it there)
 
 #define MyAppName "ReelRec"
-#define MyAppVersion "0.4.0"
+#define MyAppVersion "0.5.0"
 #define MyAppPublisher "COTERIA"
 
 [Setup]
