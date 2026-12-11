@@ -57,7 +57,8 @@ public:
         setColour (juce::Slider::textBoxTextColourId, text);
         setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
         setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-        setColour (juce::PopupMenu::backgroundColourId, soft ? pal.menuBg : juce::Colour (0xff141414));
+        // slightly transparent: an opaque colour makes JUCE paint the square corners of the rounded menu
+        setColour (juce::PopupMenu::backgroundColourId, soft ? pal.menuBg.withAlpha (0.99f) : juce::Colour (0xff141414));
     }
 
     juce::Image image (const juce::String& name)
