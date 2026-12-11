@@ -120,7 +120,7 @@ public:
     bool editorOpen = false;
     std::atomic<bool> sync { false }, hostPlaying { false };
     int editorWidth = 360;
-    int theme = 5;
+    int theme = 6;
     bool pinned = false;
     int language = juce::SystemStats::getUserLanguage().startsWithIgnoreCase ("ru") ? 1 : 0;
 
@@ -439,7 +439,7 @@ public:
             engine.setArea ({ x->getDoubleAttribute ("ax"), x->getDoubleAttribute ("ay"),
                               x->getDoubleAttribute ("aw", 1.0), x->getDoubleAttribute ("ah", 1.0) });
             engine.sync = x->getBoolAttribute ("sync");
-            engine.theme = juce::jlimit (0, 6, x->getIntAttribute ("theme", 5));
+            engine.theme = juce::jlimit (0, 6, x->getIntAttribute ("theme", 6));
             engine.pinned = x->getBoolAttribute ("pinned", false);
             engine.language = juce::jlimit (0, 1, x->getIntAttribute ("lang", engine.language));
             engine.editorWidth = juce::jlimit (270, 720, x->getIntAttribute ("size", 360));
@@ -532,7 +532,7 @@ public:
         };
         record.setName ("record");
 
-        source.onChange = [this] { engine.useVideo = source.getSelectedId() == 2; };
+        source.onChange = [this] { engine.useVideo = source.getSelectedId() == 2; resized(); };
 
         engine.open();
         refreshCameras();
@@ -626,26 +626,32 @@ public:
     {
         engine.editorWidth = getWidth();
         const float scale = (float) (getWidth() - 12) / 360.0f;
-        panel.setBounds (0, 0, 360, 470);
+        // one shared row under the mode switch: camera + reload (webcam) or choose file (video)
+        const bool videoMode = engine.useVideo;
+        const int d = 40;
+        panel.setBounds (0, 0, 360, 470 - d);
         panel.setTransform (juce::AffineTransform::scale (scale).translated (6.0f, 6.0f));
 
         lang.setBounds (16, 8, 112, 24);
         pin.setBounds (232, 8, 112, 24);
         source.setBounds (16, 36, 328, 32);
+        cameras.setVisible (! videoMode);
+        reload.setVisible (! videoMode);
+        choose.setVisible (videoMode);
         cameras.setBounds (16, 76, 210, 32);
         reload.setBounds (232, 76, 112, 32);
-        choose.setBounds (16, 116, 328, 32);
-        position.setBounds (16, 156, 328, 32);
-        selectArea.setBounds (16, 196, 160, 32);
-        fullScreen.setBounds (184, 196, 160, 32);
-        fill.setBounds (16, 242, 328, 24);
-        sync.setBounds (16, 268, 328, 24);
-        offsetLabel.setBounds (12, 304, 130, 24);
-        offset.setBounds (140, 304, 204, 24);
-        record.setBounds (16, 346, 328, 36);
-        themes.setBounds (16, 390, 328, 32);
-        status.setBounds (16, 424, 328, 24);
-        buildStamp.setBounds (16, 450, 328, 16);
+        choose.setBounds (16, 76, 328, 32);
+        position.setBounds (16, 156 - d, 328, 32);
+        selectArea.setBounds (16, 196 - d, 160, 32);
+        fullScreen.setBounds (184, 196 - d, 160, 32);
+        fill.setBounds (16, 242 - d, 328, 24);
+        sync.setBounds (16, 268 - d, 328, 24);
+        offsetLabel.setBounds (12, 304 - d, 130, 24);
+        offset.setBounds (140, 304 - d, 204, 24);
+        record.setBounds (16, 346 - d, 328, 36);
+        themes.setBounds (16, 390 - d, 328, 32);
+        status.setBounds (16, 424 - d, 328, 24);
+        buildStamp.setBounds (16, 450 - d, 328, 16);
     }
 
 private:
