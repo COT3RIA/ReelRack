@@ -100,6 +100,9 @@ public:
     juce::Font getTextButtonFont (juce::TextButton&, int) override { return font(); }
     juce::Font getComboBoxFont (juce::ComboBox&) override          { return font(); }
     juce::Font getPopupMenuFont() override                         { return font(); }
+
+    // no system drop shadow: Windows draws it around the square window and it shows in the corners of the rounded menu
+    int getMenuWindowFlags() override { return soft ? 0 : juce::LookAndFeel_V4::getMenuWindowFlags(); }
     juce::Font getLabelFont (juce::Label&) override                { return font(); }
 
     void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down) override
@@ -166,8 +169,11 @@ public:
     {
         if (soft)
         {
+            const juce::Rectangle<float> area (0.0f, 0.0f, (float) width, (float) height);
             g.setColour (pal.menuBg);
-            g.fillRoundedRectangle (0.0f, 0.0f, (float) width, (float) height, 10.0f);
+            g.fillRoundedRectangle (area, 10.0f);
+            g.setColour (pal.border);
+            g.drawRoundedRectangle (area.reduced (0.5f), 10.0f, 1.0f);
             return;
         }
         g.fillAll (juce::Colour (0xff141414));
