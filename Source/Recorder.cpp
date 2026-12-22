@@ -248,10 +248,35 @@ bool AvRecorder::openPart (int partIndex)
     return wav->begin (sampleRate, channels);
 }
 
+bool AvRecorder::openPart2 (int partIndex)
+{
+    juce::File file = baseFile2;
+
+    if (partIndex > 1)
+        file = baseFile2.getSiblingFile (baseFile2.getFileNameWithoutExtension()
+                                         + "_part" + juce::String (partIndex)
+                                         + baseFile2.getFileExtension());
+
+    auto sink = std::make_unique<JuceFileSink> (file);
+
+    if (! sink->isOk())
+        return false;
+
+    avi2 = std::make_unique<media::AviWriter> (std::move (sink));
+    return avi2->begin (width2, height2, kFps, sampleRate, channels);
+}
+
 juce::String AvRecorder::start (Mode modeToUse, const juce::File& file, int videoWidth, int videoHeight,
-                                const AudioSettings& audio)
+                                const AudioSettings& audio,
+                                const juce::File& secondFile, int secondWidth, int secondHeight)
 {
     stop();
+
+    baseFile2 = (modeToUse == Mode::aviWithAudio) ? secondFile : juce::File();
+    width2 = secondWidth;
+    height2 = secondHeight;
+    part2 = 1;
+    lastJpeg2.clear();
 
     mode = modeToUse;
     baseFile = file;
@@ -266,6 +291,9 @@ juce::String AvRecorder::start (Mode modeToUse, const juce::File& file, int vide
 
     if (mode == Mode::aviWithAudio && (width < 2 || height < 2))
         return "no video frames yet";
+
+    if (hasSecond() && (width2 < 2 || height2 < 2))
+        return "bad size of the second video";
 
     const bool fromHost = (settings.source == AudioSettings::Source::host);
 
@@ -319,6 +347,7 @@ juce::String AvRecorder::start (Mode modeToUse, const juce::File& file, int vide
 
         mic.reset();
         avi.reset();
+        avi2.reset();
         wav.reset();
     };
 
@@ -326,6 +355,12 @@ juce::String AvRecorder::start (Mode modeToUse, const juce::File& file, int vide
     {
         abortStart();
         return "could not create the file: " + file.getFullPathName();
+    }
+
+    if (hasSecond() && ! openPart2 (1))
+    {
+        abortStart();
+        return "could not create the file: " + secondFile.getFullPathName();
     }
 
     if (! startThread())
@@ -342,6 +377,13 @@ void AvRecorder::pushFrame (const juce::Image& frame)
     const juce::ScopedLock sl (frameLock);
     latestFrame = frame;
     newFrame = true;
+}
+
+void AvRecorder::pushFrame2 (const juce::Image& frame)
+{
+    const juce::ScopedLock sl (frameLock);
+    latestFrame2 = frame;
+    newFrame2 = true;
 }
 
 void AvRecorder::beginAudio()
@@ -379,6 +421,12 @@ void AvRecorder::finishFiles()
         avi.reset();
     }
 
+    if (avi2 != nullptr)
+    {
+        avi2->finish();
+        avi2.reset();
+    }
+
     if (wav != nullptr)
     {
         wav->finish();
@@ -387,7 +435,9 @@ void AvRecorder::finishFiles()
 
     const juce::ScopedLock sl (frameLock);
     latestFrame = juce::Image();
+    latestFrame2 = juce::Image();
     newFrame = false;
+    newFrame2 = false;
 }
 
 bool AvRecorder::encodeFrame (const juce::Image& frame)
@@ -404,6 +454,46 @@ bool AvRecorder::encodeFrame (const juce::Image& frame)
     const auto* data = static_cast<const uint8_t*> (out.getData());
     lastJpeg.assign (data, data + out.getDataSize());
     return ! lastJpeg.empty();
+}
+
+bool AvRecorder::encodeFrame2 (const juce::Image& frame)
+{
+    if (frame.getWidth() != width2 || frame.getHeight() != height2)
+        return false;
+
+    juce::MemoryOutputStream out;
+
+    if (! jpeg.writeImageToStream (frame, out))
+        return false;
+
+    const auto* data = static_cast<const uint8_t*> (out.getData());
+    lastJpeg2.assign (data, data + out.getDataSize());
+    return ! lastJpeg2.empty();
+}
+
+bool AvRecorder::writeVideoFrame2()
+{
+    if (avi2->getBytesWritten() > kMaxPartBytes)
+    {
+        avi2->finish();
+        avi2.reset();
+
+        if (! openPart2 (part2 + 1))
+        {
+            failed.store (true);
+            return false;
+        }
+
+        ++part2;
+    }
+
+    if (! avi2->writeVideo (lastJpeg2.data(), lastJpeg2.size()))
+    {
+        failed.store (true);
+        return false;
+    }
+
+    return true;
 }
 
 bool AvRecorder::writeVideoFrame()
@@ -434,7 +524,8 @@ bool AvRecorder::writeVideoFrame()
 bool AvRecorder::writePcm (const int16_t* data, int numFrames)
 {
     const bool ok = (mode == Mode::aviWithAudio)
-                      ? (avi != nullptr && avi->writeAudio (data, (size_t) numFrames))
+                      ? (avi != nullptr && avi->writeAudio (data, (size_t) numFrames)
+                         && (avi2 == nullptr || avi2->writeAudio (data, (size_t) numFrames)))
                       : (wav != nullptr && wav->write (data, (size_t) numFrames));
 
     if (! ok)
@@ -542,7 +633,7 @@ void AvRecorder::run()
 
             if (shouldHave > framesWritten)
             {
-                juce::Image frame;
+                juce::Image frame, frame2;
 
                 {
                     const juce::ScopedLock sl (frameLock);
@@ -552,16 +643,30 @@ void AvRecorder::run()
                         frame = latestFrame;
                         newFrame = false;
                     }
+
+                    if (newFrame2)
+                    {
+                        frame2 = latestFrame2;
+                        newFrame2 = false;
+                    }
                 }
 
                 if (frame.isValid())
                     encodeFrame (frame);
 
+                if (frame2.isValid())
+                    encodeFrame2 (frame2);
+
                 // Частота кадров в файле постоянная: если камера отдаёт меньше или кодирование
                 // не успело, предыдущий кадр повторяется, и видео не расходится со звуком
-                while (framesWritten < shouldHave && ! lastJpeg.empty() && ! failed.load())
+                while (framesWritten < shouldHave && ! lastJpeg.empty() && (avi2 == nullptr || ! lastJpeg2.empty())
+                       && ! failed.load())
                 {
+                    // both files get a frame in the same step, so they always have the same length
                     if (! writeVideoFrame())
+                        break;
+
+                    if (avi2 != nullptr && ! writeVideoFrame2())
                         break;
 
                     ++framesWritten;

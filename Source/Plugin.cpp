@@ -8,6 +8,7 @@ namespace
 {
     constexpr int kWidth = 1080, kHeight = 1920;
     constexpr int kScreenH = 1152, kCamH = 768; // 3/5 and 2/5
+    constexpr int kCamFileW = 1280, kCamFileH = 720; // camera / video file in "two files" mode
 
     void copyBGRA (const uint8_t* source, juce::Image& target, int top, int width, int height)
     {
@@ -89,14 +90,23 @@ public:
     Converter() : juce::Thread ("ReelRec mp4") {}
     ~Converter() override { stopThread (-1); }
 
-    void convert (const juce::File& aviFile) { stopThread (-1); source = aviFile; result = 0; startThread(); }
+    void convert (const juce::File& aviFile, const juce::File& secondAvi = {})
+    {
+        stopThread (-1);
+        sources.clear();
+        sources.add (aviFile);
+        if (secondAvi != juce::File()) sources.add (secondAvi);
+        result = 0;
+        startThread();
+    }
     std::atomic<int> result { 0 }; // 1 = mp4 ready, 2 = avi kept
 
     void run() override
     {
         juce::Array<juce::File> parts;
-        source.getParentDirectory().findChildFiles (parts, juce::File::findFiles, false,
-                                                    source.getFileNameWithoutExtension() + "*.avi");
+        for (auto& source : sources)
+            source.getParentDirectory().findChildFiles (parts, juce::File::findFiles, false,
+                                                        source.getFileNameWithoutExtension() + "*.avi");
         bool all = ! parts.isEmpty();
 
         for (auto& avi : parts)
@@ -121,7 +131,7 @@ public:
     }
 
 private:
-    juce::File source;
+    juce::Array<juce::File> sources;
 };
 
 // Lives in the processor, so recording goes on when the plugin window is closed
@@ -140,6 +150,7 @@ public:
 
     HostAudioCapture hostAudio;
     std::atomic<bool> useVideo { false }, camOnTop { false }, fill { true };
+    std::atomic<bool> separate { false }; // record the screen and the camera as two synchronised files
     juce::String cameraName;
     int offsetMs = 0;
     juce::String status { "Ready" };
@@ -199,6 +210,21 @@ public:
             320, 240, 1280, 720, true);
     }
 
+    // Size of the screen-only file: the shape of the selected area, long side 1920, even numbers (H.264 needs them)
+    juce::Point<int> screenFileSize() const
+    {
+        double displayAspect = 16.0 / 9.0;
+        if (auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+            if (display->totalArea.getHeight() > 0)
+                displayAspect = (double) display->totalArea.getWidth() / (double) display->totalArea.getHeight();
+
+        const auto a = getArea();
+        const double aspect = juce::jlimit (0.25, 4.0, (a.getWidth() * displayAspect) / juce::jmax (0.01, a.getHeight()));
+        int w = 1920, h = 1920;
+        if (aspect >= 1.0) h = juce::roundToInt (1920.0 / aspect); else w = juce::roundToInt (1920.0 * aspect);
+        return { juce::jmax (2, w & ~1), juce::jmax (2, h & ~1) };
+    }
+
     void startRecording()
     {
         if (recording) return;
@@ -207,7 +233,10 @@ public:
 
         auto folder = outputFolder();
         folder.createDirectory();
-        file = folder.getChildFile (juce::Time::getCurrentTime().formatted ("%Y-%m-%d_%H-%M-%S") + ".avi");
+        const auto stamp = juce::Time::getCurrentTime().formatted ("%Y-%m-%d_%H-%M-%S");
+        const bool twoFiles = separate.load();
+        file = folder.getChildFile (stamp + (twoFiles ? "_screen.avi" : ".avi"));
+        fileCam = twoFiles ? folder.getChildFile (stamp + "_camera.avi") : juce::File();
 
         AudioSettings audio;
         audio.source = AudioSettings::Source::host;
@@ -215,8 +244,14 @@ public:
         audio.offsetMs = offsetMs;
 
         auto next = std::make_unique<AvRecorder>();
-        const auto error = next->start (AvRecorder::Mode::aviWithAudio, file, kWidth, kHeight, audio);
+        const auto size = screenFileSize();
+        const auto error = twoFiles ? next->start (AvRecorder::Mode::aviWithAudio, file, size.x, size.y, audio,
+                                                   fileCam, kCamFileW, kCamFileH)
+                                    : next->start (AvRecorder::Mode::aviWithAudio, file, kWidth, kHeight, audio);
         if (error.isNotEmpty()) { status = error; return; }
+        recW = size.x;
+        recH = size.y;
+        recSeparate = twoFiles;
 
         {
             const juce::ScopedLock sl (lock);
@@ -240,7 +275,7 @@ public:
         }
         const bool failed = finished->hasFailed();
         finished->stop();
-        converter.convert (file);
+        converter.convert (file, recSeparate ? fileCam : juce::File());
         status = failed ? "Write error (disk full?)" : "Making MP4...";
         releaseIfIdle();
     }
@@ -306,7 +341,7 @@ private:
 
     void run() override
     {
-        cap::Screen screen;
+        cap::Screen screen, screenFile;
         std::unique_ptr<cap::Video> video;
         juce::String openedPath;
         juce::Image videoFrame;
@@ -376,10 +411,41 @@ private:
                              juce::RectanglePlacement (juce::RectanglePlacement::fillDestination));
             }
 
+            // "two files": the screen and the camera are recorded as separate pictures, taken at this very moment
+            juce::Image screenImage, cameraImage;
+            const bool twoFiles = recording && recSeparate;
+            if (twoFiles)
+            {
+                const int sw = recW, sh = recH;
+                screenImage = juce::Image (juce::Image::RGB, sw, sh, true, juce::SoftwareImageType());
+                if (const auto* grabbed = screenFile.grab (sw, sh, false, part.getX(), part.getY(), part.getWidth(), part.getHeight()))
+                    copyBGRA (grabbed, screenImage, 0, sw, sh);
+
+                cameraImage = juce::Image (juce::Image::RGB, kCamFileW, kCamFileH, true, juce::SoftwareImageType());
+                if (source.isValid())
+                {
+                    juce::Graphics g (cameraImage);
+                    g.drawImage (source, juce::Rectangle<float> (0.0f, 0.0f, (float) kCamFileW, (float) kCamFileH),
+                                 juce::RectanglePlacement (juce::RectanglePlacement::centred));
+                }
+            }
+
             {
                 const juce::ScopedLock sl (lock);
                 preview = canvas;
-                if (recorder != nullptr && current == session) recorder->pushFrame (canvas);
+                if (recorder != nullptr && current == session)
+                {
+                    if (recSeparate)
+                    {
+                        if (screenImage.isValid() && cameraImage.isValid())
+                        {
+                            recorder->pushFrame (screenImage);
+                            recorder->pushFrame2 (cameraImage);
+                        }
+                    }
+                    else
+                        recorder->pushFrame (canvas);
+                }
             }
 
             const int spent = (int) (juce::Time::getMillisecondCounterHiRes() - began);
@@ -392,9 +458,10 @@ private:
     std::unique_ptr<AvRecorder> recorder;
     juce::Image cameraFrame, preview;
     juce::String videoPath;
-    juce::File file;
+    juce::File file, fileCam;
     Converter converter;
-    std::atomic<bool> recording { false };
+    std::atomic<bool> recording { false }, recSeparate { false };
+    std::atomic<int> recW { 1920 }, recH { 1080 };
     std::atomic<int> session { 0 };
     std::atomic<juce::uint32> lastFrameMs { 0 };
     std::atomic<bool> gotFrame { false };
@@ -447,6 +514,7 @@ public:
         x.setAttribute ("useVideo", engine.useVideo.load());
         x.setAttribute ("camOnTop", engine.camOnTop.load());
         x.setAttribute ("fill", engine.fill.load());
+        x.setAttribute ("separate", engine.separate.load());
         x.setAttribute ("offset", engine.offsetMs);
         const auto a = engine.getArea();
         x.setAttribute ("ax", a.getX());     x.setAttribute ("ay", a.getY());
@@ -467,6 +535,7 @@ public:
             engine.useVideo = x->getBoolAttribute ("useVideo");
             engine.camOnTop = x->getBoolAttribute ("camOnTop");
             engine.fill = x->getBoolAttribute ("fill", true);
+            engine.separate = x->getBoolAttribute ("separate", false);
             engine.offsetMs = x->getIntAttribute ("offset");
             engine.setArea ({ x->getDoubleAttribute ("ax"), x->getDoubleAttribute ("ay"),
                               x->getDoubleAttribute ("aw", 1.0), x->getDoubleAttribute ("ah", 1.0) });
@@ -602,6 +671,7 @@ public:
         };
 
         position.onChange = [this] { engine.camOnTop = position.getSelectedId() == 2; };
+        recMode.onChange = [this] { engine.separate = recMode.getSelectedId() == 2; };
 
         selectArea.onClick = [this]
         {
@@ -635,7 +705,7 @@ public:
         pin.setToggleState (engine.pinned, juce::dontSendNotification);
         pin.onClick = [this] { engine.pinned = pin.getToggleState(); };
         lang.onClick = [this] { engine.language = 1 - engine.language; applyLanguage(); };
-        buildStamp.setText (juce::String ("ReelRec 0.6.0  build ") + __DATE__ + " " + __TIME__, juce::dontSendNotification);
+        buildStamp.setText (juce::String ("ReelRec 0.7.0  build ") + __DATE__ + " " + __TIME__, juce::dontSendNotification);
         buildStamp.setJustificationType (juce::Justification::centred);
         buildStamp.setFont (juce::FontOptions (10.0f));
         buildStamp.setAlpha (0.55f);
@@ -673,7 +743,7 @@ public:
         // one shared row under the mode switch: camera + reload (webcam) or choose file (video)
         const bool videoMode = engine.useVideo;
         const int d = 40;
-        panel.setBounds (0, 0, 360, 470 - d);
+        panel.setBounds (0, 0, 360, 502 - d);
         panel.setTransform (juce::AffineTransform::scale (scale).translated (6.0f, 6.0f));
 
         lang.setBounds (16, 8, 112, 24);
@@ -692,10 +762,11 @@ public:
         sync.setBounds (16, 268 - d, 328, 24);
         offsetLabel.setBounds (12, 304 - d, 130, 24);
         offset.setBounds (140, 304 - d, 204, 24);
-        record.setBounds (16, 346 - d, 328, 36);
-        themes.setBounds (16, 390 - d, 328, 32);
-        status.setBounds (16, 424 - d, 328, 24);
-        buildStamp.setBounds (16, 450 - d, 328, 16);
+        recMode.setBounds (16, 336 - d, 328, 32);
+        record.setBounds (16, 378 - d, 328, 36);
+        themes.setBounds (16, 422 - d, 328, 32);
+        status.setBounds (16, 456 - d, 328, 24);
+        buildStamp.setBounds (16, 482 - d, 328, 16);
     }
 
 private:
@@ -709,7 +780,7 @@ private:
     std::vector<juce::Component*> items()
     {
         return { &source, &cameras, &reload, &choose, &position, &selectArea, &fullScreen,
-                 &fill, &sync, &offsetLabel, &offset, &record, &themes, &status, &pin, &lang, &buildStamp };
+                 &fill, &sync, &offsetLabel, &offset, &recMode, &record, &themes, &status, &pin, &lang, &buildStamp };
     }
 
     juce::String tr (const char* en, const char* ru) const
@@ -751,6 +822,11 @@ private:
         position.addItem (tr ("Camera on top", "Камера сверху"), 2);
         position.setSelectedId (engine.camOnTop ? 2 : 1, juce::dontSendNotification);
 
+        recMode.clear (juce::dontSendNotification);
+        recMode.addItem (tr ("One file (9:16)", "Один файл (9:16)"), 1);
+        recMode.addItem (tr ("Two files: screen + camera", "Два файла: экран + камера"), 2);
+        recMode.setSelectedId (engine.separate ? 2 : 1, juce::dontSendNotification);
+
         themes.clear (juce::dontSendNotification);
         themes.addItemList (ThemeLook::names (engine.language), 1);
         themes.setSelectedId (engine.theme + 1, juce::dontSendNotification);
@@ -778,12 +854,13 @@ private:
     void timerCallback() override
     {
         const bool show = engine.pinned || isMouseOver (true) || source.isPopupActive() || cameras.isPopupActive()
-                          || position.isPopupActive() || themes.isPopupActive() || offset.isMouseButtonDown();
+                          || position.isPopupActive() || recMode.isPopupActive() || themes.isPopupActive() || offset.isMouseButtonDown();
         if (show != visibleControls)
         {
             visibleControls = show;
             panel.setVisible (show);
         }
+        recMode.setEnabled (! engine.isRecording());
         record.setButtonText (engine.isRecording() ? tr ("STOP", "СТОП") : tr ("RECORD", "ЗАПИСЬ"));
         record.setToggleState (engine.isRecording(), juce::dontSendNotification);
         status.setText (translateStatus (engine.status), juce::dontSendNotification);
@@ -793,7 +870,7 @@ private:
     Engine& engine;
     ThemeLook look;
     Panel panel { look };
-    juce::ComboBox source, cameras, position, themes;
+    juce::ComboBox source, cameras, position, recMode, themes;
     juce::TextButton pin { "Pin" }, lang { "Language" };
     juce::TextButton reload { "Reload camera" }, choose { "Choose video or GIF..." }, selectArea { "Select area" },
                      fullScreen { "Full screen" }, record { "RECORD" };

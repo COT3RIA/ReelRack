@@ -15,5 +15,5 @@
     <choice id="com.coteria.reelrec" visible="false">
         <pkg-ref id="com.coteria.reelrec"/>
     </choice>
-    <pkg-ref id="com.coteria.reelrec" version="0.6.0" onConclusion="none">component.pkg</pkg-ref>
+    <pkg-ref id="com.coteria.reelrec" version="0.7.0" onConclusion="none">component.pkg</pkg-ref>
 </installer-gui-script>

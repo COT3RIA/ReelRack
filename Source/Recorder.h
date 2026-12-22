@@ -82,11 +82,16 @@ public:
     ~AvRecorder() override;
 
     // Возвращает текст ошибки или пустую строку. Для aviWithAudio нужен размер кадров камеры.
+    // secondFile (optional, only for aviWithAudio): a second AVI with its own picture. Both files are written
+    // by the same loop with the same frame clock and the same sound, so they stay frame-accurate in sync.
     juce::String start (Mode modeToUse, const juce::File& file, int videoWidth, int videoHeight,
-                        const AudioSettings& audio);
+                        const AudioSettings& audio,
+                        const juce::File& secondFile = {}, int secondWidth = 0, int secondHeight = 0);
 
     // Новый кадр камеры (только для aviWithAudio). Кадр после передачи не менять.
     void pushFrame (const juce::Image& frame);
+    // Picture for the second file (call together with pushFrame)
+    void pushFrame2 (const juce::Image& frame);
 
     // Только для wavOnly: источник звука уже открыт, но звук в файл не пишется, пока не вызван этот метод.
     // Вызывать сразу после запуска записи видео камерой, чтобы начало звука совпало с началом видео.
@@ -103,8 +108,12 @@ public:
 private:
     void run() override;
     bool openPart (int partIndex);
+    bool openPart2 (int partIndex);
     bool encodeFrame (const juce::Image& frame);
+    bool encodeFrame2 (const juce::Image& frame);
     bool writeVideoFrame();
+    bool writeVideoFrame2();
+    bool hasSecond() const noexcept { return baseFile2 != juce::File(); }
     bool writePcm (const int16_t* data, int numFrames);
     bool writeSilence (int64_t numFrames);
     void pumpAudio (bool flushAll);
@@ -126,6 +135,14 @@ private:
 
     std::unique_ptr<media::AviWriter> avi;
     std::unique_ptr<media::WavWriter> wav;
+
+    // second picture / second file (same clock and sound as the first)
+    juce::File baseFile2;
+    int width2 = 0, height2 = 0, part2 = 1;
+    std::unique_ptr<media::AviWriter> avi2;
+    juce::Image latestFrame2;
+    bool newFrame2 = false;
+    std::vector<uint8_t> lastJpeg2;
 
     juce::CriticalSection frameLock;
     juce::Image latestFrame;
