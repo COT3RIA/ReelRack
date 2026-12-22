@@ -1,7 +1,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_video/juce_video.h>
 #include "Recorder.h"
-#include "WinCapture.h"
+#include "Capture.h"
 #include "Themes.h"
 
 namespace
@@ -29,18 +29,45 @@ namespace
     }
 }
 
-// Media Foundation cannot play GIF, so FFmpeg turns it into a small MP4 once
+// Where FFmpeg lives: the installer puts it next to the plugin data, Homebrew copies are used as a fallback
+static juce::String ffmpegPath()
+{
+   #if JUCE_WINDOWS
+    const juce::File installed ("C:\\ffmpeg\\bin\\ffmpeg.exe");
+    return installed.existsAsFile() ? installed.getFullPathName() : juce::String ("ffmpeg");
+   #else
+    for (auto* candidate : { "/Library/Application Support/COTERIA/ReelRec/ffmpeg", "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg" })
+    {
+        const juce::File file (candidate);
+        if (file.existsAsFile()) return file.getFullPathName();
+    }
+    return "ffmpeg";
+   #endif
+}
+
+// Windows Media Foundation and macOS AVFoundation cannot play GIF, so FFmpeg turns it into a small MP4 once
+#if JUCE_MAC
+ #define REEL_FOLDER_EN "Movies/ReelRec"
+ #define REEL_FOLDER_RU "Фильмы/ReelRec"
+#else
+ #define REEL_FOLDER_EN "Videos/ReelRec"
+ #define REEL_FOLDER_RU "Видео/ReelRec"
+#endif
+
 static juce::File gifToVideo (const juce::File& gif)
 {
-    auto folder = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("ReelRec");
+    auto folder = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+                      #if JUCE_MAC
+                       .getChildFile ("Application Support")
+                      #endif
+                       .getChildFile ("ReelRec");
     folder.createDirectory();
     auto mp4 = folder.getChildFile (gif.getFileNameWithoutExtension() + "_"
                    + juce::String::toHexString (gif.getFullPathName().hashCode64()
                                                 + gif.getLastModificationTime().toMilliseconds()) + ".mp4");
     if (mp4.getSize() > 0) return mp4;
 
-    juce::File ffmpeg ("C:\\ffmpeg\\bin\\ffmpeg.exe");
-    juce::StringArray command { ffmpeg.existsAsFile() ? ffmpeg.getFullPathName() : juce::String ("ffmpeg"),
+    juce::StringArray command { ffmpegPath(),
                                 "-y", "-loglevel", "error", "-nostdin", "-i", gif.getFullPathName(),
                                 "-vf", "scale=720:-2:flags=lanczos", "-c:v", "libx264", "-pix_fmt", "yuv420p",
                                 "-an", mp4.getFullPathName() };
@@ -71,12 +98,11 @@ public:
         source.getParentDirectory().findChildFiles (parts, juce::File::findFiles, false,
                                                     source.getFileNameWithoutExtension() + "*.avi");
         bool all = ! parts.isEmpty();
-        juce::File ffmpeg ("C:\\ffmpeg\\bin\\ffmpeg.exe");
 
         for (auto& avi : parts)
         {
             auto mp4 = avi.withFileExtension (".mp4");
-            juce::StringArray command { ffmpeg.existsAsFile() ? ffmpeg.getFullPathName() : juce::String ("ffmpeg"),
+            juce::StringArray command { ffmpegPath(),
                                         "-y", "-loglevel", "error", "-nostdin", "-i", avi.getFullPathName(),
                                         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
                                         "-c:a", "aac", "-b:a", "320k", mp4.getFullPathName() };
@@ -223,7 +249,7 @@ public:
     {
         if (const int r = converter.result.exchange (0))
         {
-            status = r == 1 ? "Saved MP4 to Videos/ReelRec" : "Saved AVI to Videos/ReelRec (FFmpeg failed)";
+            status = r == 1 ? "Saved MP4 to " REEL_FOLDER_EN : "Saved AVI to " REEL_FOLDER_EN " (FFmpeg failed)";
             outputFolder().startAsProcess();
         }
     }
@@ -280,8 +306,8 @@ private:
 
     void run() override
     {
-        win::Screen screen;
-        std::unique_ptr<win::Video> video;
+        cap::Screen screen;
+        std::unique_ptr<cap::Video> video;
         juce::String openedPath;
         juce::Image videoFrame;
         std::vector<uint8_t> pixels;
@@ -304,6 +330,12 @@ private:
             const int screenY = onTop ? kCamH : 0, camY = onTop ? 0 : kScreenH;
 
             const auto part = getArea();
+            if (! screen.permitted())
+            {
+                if (! recording) status = "Allow Screen Recording for your DAW in System Settings";
+            }
+            else if (status == "Allow Screen Recording for your DAW in System Settings")
+                status = "Ready";
             if (const auto* grabbed = screen.grab (kWidth, kScreenH, fill, part.getX(), part.getY(), part.getWidth(), part.getHeight()))
                 copyBGRA (grabbed, canvas, screenY, kWidth, kScreenH);
 
@@ -318,7 +350,7 @@ private:
                     videoFrame = {};
                     openedPath = path;
                     if (path.isNotEmpty())
-                        video = std::make_unique<win::Video> (std::wstring (path.toWideCharPointer()));
+                        video = std::make_unique<cap::Video> (path.toStdString());
                     videoStart = began;
                 }
 
@@ -488,8 +520,14 @@ public:
     {
         const auto s = selection.getIntersection (getLocalBounds());
         if (s.getWidth() < 50 || s.getHeight() < 50) return;
-        finish ({ s.getX() / (double) getWidth(), s.getY() / (double) getHeight(),
-                  s.getWidth() / (double) getWidth(), s.getHeight() / (double) getHeight() });
+        auto screenArea = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay() != nullptr
+                              ? juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->totalArea
+                              : getBounds();
+        const auto global = s + getScreenPosition();
+        finish ({ (global.getX() - screenArea.getX()) / (double) screenArea.getWidth(),
+                  (global.getY() - screenArea.getY()) / (double) screenArea.getHeight(),
+                  global.getWidth() / (double) screenArea.getWidth(),
+                  global.getHeight() / (double) screenArea.getHeight() });
     }
 
     bool keyPressed (const juce::KeyPress& key) override
@@ -541,7 +579,13 @@ public:
 
         choose.onClick = [this]
         {
-            chooser = std::make_unique<juce::FileChooser> ("Video", juce::File(), "*.mp4;*.mov;*.wmv;*.avi;*.gif");
+            chooser = std::make_unique<juce::FileChooser> ("Video", juce::File(), 
+                                                           #if JUCE_WINDOWS
+                                                            "*.mp4;*.mov;*.wmv;*.avi;*.gif"
+                                                           #else
+                                                            "*.mp4;*.mov;*.m4v;*.gif"
+                                                           #endif
+                                                            );
             chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                 [this] (const juce::FileChooser& fc)
                 {
@@ -591,7 +635,7 @@ public:
         pin.setToggleState (engine.pinned, juce::dontSendNotification);
         pin.onClick = [this] { engine.pinned = pin.getToggleState(); };
         lang.onClick = [this] { engine.language = 1 - engine.language; applyLanguage(); };
-        buildStamp.setText (juce::String ("ReelRec 0.5.0  build ") + __DATE__ + " " + __TIME__, juce::dontSendNotification);
+        buildStamp.setText (juce::String ("ReelRec 0.6.0  build ") + __DATE__ + " " + __TIME__, juce::dontSendNotification);
         buildStamp.setJustificationType (juce::Justification::centred);
         buildStamp.setFont (juce::FontOptions (10.0f));
         buildStamp.setAlpha (0.55f);
@@ -683,8 +727,9 @@ private:
             { "No DAW audio yet, press Play once", "Звука DAW пока нет: один раз нажмите Play" },
             { "Write error (disk full?)", "Ошибка записи (нет места на диске?)" },
             { "Making MP4...", "Делаю MP4..." },
-            { "Saved MP4 to Videos/ReelRec", "MP4 сохранён в Видео/ReelRec" },
-            { "Saved AVI to Videos/ReelRec (FFmpeg failed)", "AVI сохранён в Видео/ReelRec (FFmpeg не сработал)" },
+            { "Saved MP4 to " REEL_FOLDER_EN, "MP4 сохранён в " REEL_FOLDER_RU },
+            { "Saved AVI to " REEL_FOLDER_EN " (FFmpeg failed)", "AVI сохранён в " REEL_FOLDER_RU " (FFmpeg не сработал)" },
+            { "Allow Screen Recording for your DAW in System Settings", "Разрешите DAW запись экрана: Системные настройки, Конфиденциальность" },
             { "Could not open this GIF", "Не удалось открыть этот GIF" } };
         for (const auto& e : table)
             if (s == e.first) return juce::String::fromUTF8 (e.second);

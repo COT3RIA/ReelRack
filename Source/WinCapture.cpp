@@ -11,11 +11,11 @@
 #include <mfreadwrite.h>
 #include <wrl/client.h>
 #include <cstring>
-#include "WinCapture.h"
+#include "Capture.h"
 
 using Microsoft::WRL::ComPtr;
 
-namespace win
+namespace cap
 {
 struct Screen::Impl
 {
@@ -35,6 +35,7 @@ struct Screen::Impl
 
 Screen::Screen() : impl (new Impl()) {}
 Screen::~Screen() { impl->release(); }
+bool Screen::permitted() const { return true; }
 
 const uint8_t* Screen::grab (int width, int height, bool fill, double ax, double ay, double aw, double ah)
 {
@@ -125,9 +126,15 @@ struct Video::Impl
     }
 };
 
-Video::Video (const std::wstring& path) : impl (new Impl())
+Video::Video (const std::string& utf8Path) : impl (new Impl())
 {
     auto& v = *impl;
+    std::wstring path;
+    if (! utf8Path.empty())
+    {
+        const int n = MultiByteToWideChar (CP_UTF8, 0, utf8Path.c_str(), -1, nullptr, 0);
+        if (n > 1) { path.resize ((size_t) n - 1); MultiByteToWideChar (CP_UTF8, 0, utf8Path.c_str(), -1, &path[0], n); }
+    }
     v.com = SUCCEEDED (CoInitializeEx (nullptr, COINIT_MULTITHREADED));
     v.mf = SUCCEEDED (MFStartup (MF_VERSION));
 

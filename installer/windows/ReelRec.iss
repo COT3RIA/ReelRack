@@ -3,7 +3,7 @@
 ; ffmpeg.exe must lie in the repository root, the workflow puts it there)
 
 #define MyAppName "ReelRec"
-#define MyAppVersion "0.5.0"
+#define MyAppVersion "0.6.0"
 #define MyAppPublisher "COTERIA"
 
 [Setup]
@@ -32,6 +32,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [InstallDelete]
+; wipe the plugin folder first, so no leftover file from an older build stays inside it
+Type: filesandordirs; Name: "{commoncf64}\VST3\ReelRec.vst3"
 ; old names of this plugin, so the DAW does not show two copies
 Type: filesandordirs; Name: "{commoncf64}\VST3\ReelRack.vst3"
 Type: filesandordirs; Name: "{commoncf64}\VST3\VertiCam.vst3"

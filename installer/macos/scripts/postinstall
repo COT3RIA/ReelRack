@@ -1,0 +1,7 @@
+#!/bin/bash
+# make sure FFmpeg can be started and nothing is marked as "downloaded from the internet"
+FF="/Library/Application Support/COTERIA/ReelRec/ffmpeg"
+[ -f "$FF" ] && chmod 755 "$FF"
+xattr -cr "/Library/Audio/Plug-Ins/VST3/ReelRec.vst3" 2>/dev/null
+xattr -cr "/Library/Application Support/COTERIA/ReelRec" 2>/dev/null
+exit 0

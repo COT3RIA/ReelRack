@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>ReelRec</title>
+    <organization>com.coteria</organization>
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <conclusion file="conclusion.html" mime-type="text/html"/>
+    <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+    <choices-outline>
+        <line choice="default">
+            <line choice="com.coteria.reelrec"/>
+        </line>
+    </choices-outline>
+    <choice id="default"/>
+    <choice id="com.coteria.reelrec" visible="false">
+        <pkg-ref id="com.coteria.reelrec"/>
+    </choice>
+    <pkg-ref id="com.coteria.reelrec" version="0.6.0" onConclusion="none">component.pkg</pkg-ref>
+</installer-gui-script>

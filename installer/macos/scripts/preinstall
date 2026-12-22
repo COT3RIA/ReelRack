@@ -1,0 +1,6 @@
+#!/bin/bash
+# wipe the old plugin folder first, so no leftover file from an older build stays inside it
+rm -rf "/Library/Audio/Plug-Ins/VST3/ReelRec.vst3"
+rm -rf "/Library/Audio/Plug-Ins/VST3/ReelRack.vst3"
+rm -rf "/Library/Audio/Plug-Ins/VST3/VertiCam.vst3"
+exit 0
