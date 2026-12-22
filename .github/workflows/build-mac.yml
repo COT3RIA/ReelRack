@@ -1,0 +1,67 @@
+name: Build ReelRec (macOS)
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build (macOS)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure (universal arm64 + x86_64)
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Stage plugin
+        run: |
+          V=$(find build -name "*.vst3" -type d | head -1)
+          if [ -z "$V" ]; then echo "No .vst3 found in build"; exit 1; fi
+          echo "Found: $V"
+          rm -rf stage && mkdir -p stage
+          ditto "$V" stage/ReelRec.vst3
+          # Apple Silicon refuses unsigned code, so sign it ad hoc (no developer account needed)
+          codesign --force --deep --sign - stage/ReelRec.vst3
+          codesign --verify --deep --strict stage/ReelRec.vst3
+          lipo -info stage/ReelRec.vst3/Contents/MacOS/*
+
+      - name: Get FFmpeg (universal)
+        run: |
+          mkdir -p ffdl && cd ffdl
+          ok=1
+          get() { # name url
+            curl -fL --retry 3 -o "$1.zip" "$2" && unzip -oq "$1.zip" -d "$1" && [ -n "$(find "$1" -name ffmpeg -type f | head -1)" ]
+          }
+          get arm "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffmpeg.zip" || ok=0
+          get x64 "https://ffmpeg.martin-riedl.de/redirect/latest/macos/amd64/release/ffmpeg.zip" || ok=0
+          if [ "$ok" = 1 ]; then
+            lipo -create "$(find arm -name ffmpeg -type f | head -1)" "$(find x64 -name ffmpeg -type f | head -1)" -output ../ffmpeg-mac
+            chmod +x ../ffmpeg-mac
+            codesign --force --sign - ../ffmpeg-mac
+            lipo -info ../ffmpeg-mac
+          else
+            echo "::warning::FFmpeg download failed. The installer is built without FFmpeg (recordings stay as AVI)."
+          fi
+
+      - name: Build installer
+        run: bash installer/macos/build-pkg.sh
+
+      - name: Upload plugin files
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReelRec-macOS
+          path: stage
+          if-no-files-found: error
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReelRec-Installer-macOS
+          path: installer_out/*
+          if-no-files-found: error
