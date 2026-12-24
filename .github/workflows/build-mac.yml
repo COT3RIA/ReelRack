@@ -7,7 +7,7 @@ on:
 jobs:
   build:
     name: Build (macOS)
-    runs-on: macos-latest
+    runs-on: macos-15-intel
 
     steps:
       - name: Checkout
