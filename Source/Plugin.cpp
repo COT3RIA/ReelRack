@@ -28,6 +28,36 @@ namespace
     {
         return juce::File::getSpecialLocation (juce::File::userMoviesDirectory).getChildFile ("COTERIA ReelRec");
     }
+
+    // Both layouts use the same local timestamp. Ignore the current take and AVI continuation parts.
+    juce::File latestRecording (const juce::File& root, const juce::File& busy)
+    {
+        juce::File latest;
+        juce::String newest;
+        const auto exports = root.getChildFile ("Exports");
+        for (const auto& clip : exports.findChildFiles (juce::File::findFiles, false, "ReelRec 20*-*-* *"))
+        {
+            if (! clip.hasFileExtension ("mp4;avi") || clip.withFileExtension (".avi") == busy)
+                continue;
+            const auto stamp = clip.getFileNameWithoutExtension().substring (8);
+            if (stamp.contains ("_part") || stamp.compareNatural (newest) <= 0 || clip.getSize() == 0)
+                continue;
+            latest = clip;
+            newest = stamp;
+        }
+
+        for (const auto& dir : root.getChildFile ("Sessions").findChildFiles (juce::File::findDirectories, false, "20*-*-* *"))
+        {
+            const auto stamp = dir.getFileName();
+            if (stamp.compareNatural (newest) <= 0 || dir.getChildFile ("Screen.avi") == busy)
+                continue;
+            if (dir.getChildFile ("Screen.mp4").getSize() == 0 && dir.getChildFile ("Screen.avi").getSize() == 0)
+                continue;
+            latest = dir;
+            newest = stamp;
+        }
+        return latest;
+    }
 }
 
 // Where FFmpeg lives: the installer puts it next to the plugin data, Homebrew copies are used as a fallback
@@ -169,6 +199,11 @@ public:
     juce::String getVideoPath() const         { const juce::ScopedLock sl (lock); return videoPath; }
     juce::Image getPreview() const            { const juce::ScopedLock sl (lock); return preview; }
     bool isRecording() const                  { return recording; }
+
+    juce::File lastRecording() const
+    {
+        return latestRecording (outputFolder(), recording || converter.isThreadRunning() ? file : juce::File());
+    }
 
     void open()
     {
@@ -718,6 +753,8 @@ public:
         offset.onValueChange = [this] { engine.offsetMs = (int) offset.getValue(); };
 
         record.onClick = [this] { engine.isRecording() ? engine.stopRecording() : engine.startRecording(); };
+        folders.setName ("recordingFolders");
+        folders.onClick = [this] { showFolders(); };
         status.setJustificationType (juce::Justification::centred);
 
         offset.setTextBoxStyle (juce::Slider::TextBoxRight, false, 44, 24);
@@ -726,7 +763,7 @@ public:
         pin.setToggleState (engine.pinned, juce::dontSendNotification);
         pin.onClick = [this] { engine.pinned = pin.getToggleState(); };
         lang.onClick = [this] { engine.language = 1 - engine.language; applyLanguage(); };
-        buildStamp.setText (juce::String ("ReelRec 0.7.2  build ") + __DATE__ + " " + __TIME__, juce::dontSendNotification);
+        buildStamp.setText (juce::String ("ReelRec 0.7.3  build ") + __DATE__ + " " + __TIME__, juce::dontSendNotification);
         buildStamp.setJustificationType (juce::Justification::centred);
         buildStamp.setFont (juce::FontOptions (10.0f));
         buildStamp.setAlpha (0.55f);
@@ -785,7 +822,8 @@ public:
         offsetLabel.setBounds (12, 304 - d, 130, 24);
         offset.setBounds (140, 304 - d, 204, 24);
         recMode.setBounds (16, 336 - d, 328, 32);
-        record.setBounds (16, 378 - d, 328, 36);
+        record.setBounds (16, 378 - d, 276, 36);
+        folders.setBounds (300, 378 - d, 44, 36);
         themes.setBounds (16, 422 - d, 328, 32);
         status.setBounds (16, 456 - d, 328, 24);
         buildStamp.setBounds (16, 482 - d, 328, 16);
@@ -802,12 +840,44 @@ private:
     std::vector<juce::Component*> items()
     {
         return { &source, &cameras, &reload, &choose, &position, &selectArea, &fullScreen,
-                 &fill, &sync, &openFolder, &offsetLabel, &offset, &recMode, &record, &themes, &status, &pin, &lang, &buildStamp };
+                 &fill, &sync, &openFolder, &offsetLabel, &offset, &recMode, &record, &folders, &themes, &status, &pin, &lang, &buildStamp };
     }
 
     juce::String tr (const char* en, const char* ru) const
     {
         return engine.language == 1 ? juce::String::fromUTF8 (ru) : juce::String (en);
+    }
+
+    void showFolders()
+    {
+        if (foldersOpen) return;
+        const auto last = engine.lastRecording();
+        juce::PopupMenu menu;
+        menu.setLookAndFeel (&look);
+        menu.addItem (1, tr ("Last recording", "Последняя запись"), last != juce::File());
+        menu.addItem (2, tr ("Exports", "Готовые видео"));
+        menu.addItem (3, tr ("Sessions", "Сессии"));
+        menu.addItem (4, tr ("All recordings", "Все записи"));
+        foldersOpen = true;
+        const auto options = juce::PopupMenu::Options().withTargetComponent (folders)
+            .withDeletionCheck (*this).withMinimumWidth (210).withStandardItemHeight (32);
+        menu.showMenuAsync (options, [safe = juce::Component::SafePointer<Editor> (this), last] (int choice)
+        {
+            if (safe == nullptr) return;
+            safe->foldersOpen = false;
+            if (choice == 0) return;
+            auto target = outputFolder();
+            if (choice == 1)
+            {
+                if (last.existsAsFile()) { last.revealToUser(); return; }
+                if (! last.isDirectory()) { safe->engine.status = "Recording not found"; return; }
+                target = last;
+            }
+            else if (choice == 2) target = target.getChildFile ("Exports");
+            else if (choice == 3) target = target.getChildFile ("Sessions");
+            if (target.createDirectory().failed() || ! target.startAsProcess())
+                safe->engine.status = "Cannot open recording folder";
+        });
     }
 
     juce::String translateStatus (const juce::String& s) const
@@ -821,6 +891,8 @@ private:
             { "Write error (disk full?)", "Ошибка записи (нет места на диске?)" },
             { "Making MP4...", "Делаю MP4..." },
             { "Cannot create recording folder", "Не удалось создать папку записи" },
+            { "Cannot open recording folder", "Не удалось открыть папку записей" },
+            { "Recording not found", "Запись не найдена" },
             { "Saved to Sessions", "Сохранено в Sessions" },
             { "Saved to Exports", "Сохранено в Exports" },
             { "AVI in Sessions (FFmpeg failed)", "AVI в Sessions (ошибка FFmpeg)" },
@@ -863,6 +935,8 @@ private:
         fill.setButtonText (tr ("Crop screen to fill", "Обрезать экран по рамке"));
         sync.setButtonText (tr ("Record with DAW Play", "Запись вместе с Play в DAW"));
         openFolder.setButtonText (tr ("Open folder after recording", "Открывать папку после записи"));
+        folders.setTitle (tr ("Recording folders", "Папки записей"));
+        folders.setTooltip (folders.getTitle());
         offsetLabel.setText (tr ("Audio offset, ms", "Сдвиг звука, мс"), juce::dontSendNotification);
         pin.setButtonText (tr ("Pin", "Закрепить"));
         lang.setButtonText (tr ("Language: EN", "Язык: RU"));
@@ -879,7 +953,7 @@ private:
     // controls are shown only while the mouse is over the plugin
     void timerCallback() override
     {
-        const bool show = engine.pinned || isMouseOver (true) || source.isPopupActive() || cameras.isPopupActive()
+        const bool show = foldersOpen || engine.pinned || isMouseOver (true) || source.isPopupActive() || cameras.isPopupActive()
                           || position.isPopupActive() || recMode.isPopupActive() || themes.isPopupActive() || offset.isMouseButtonDown();
         if (show != visibleControls)
         {
@@ -901,12 +975,13 @@ private:
     juce::ComboBox source, cameras, position, recMode, themes;
     juce::TextButton pin { "Pin" }, lang { "Language" };
     juce::TextButton reload { "Reload camera" }, choose { "Choose video or GIF..." }, selectArea { "Select area" },
-                     fullScreen { "Full screen" }, record { "RECORD" };
+                     fullScreen { "Full screen" }, record { "RECORD" }, folders;
     juce::ToggleButton fill { "Crop screen to fill" }, sync { "Record with DAW Play" };
     juce::ToggleButton openFolder;
     juce::Slider offset { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::Label offsetLabel, status, buildStamp;
     bool visibleControls = true;
+    bool foldersOpen = false;
     std::unique_ptr<juce::FileChooser> chooser;
     std::unique_ptr<AreaPicker> picker;
 };

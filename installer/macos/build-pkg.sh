@@ -2,7 +2,7 @@
 # Builds ReelRec-Setup-macOS.pkg. Run from the repository root after the CMake build:
 #   stage/ReelRec.vst3  (the built plugin)   ffmpeg-mac (optional universal FFmpeg binary)
 set -euo pipefail
-VERSION="0.7.2"
+VERSION="0.7.3"
 ROOT="pkgroot"
 OUT="installer_out"
 

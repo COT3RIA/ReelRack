@@ -180,7 +180,7 @@ public:
         draw (g, "dropdown_menu_bg", { 0.0f, 0.0f, (float) width, (float) height });
     }
 
-    void drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<int>& area, bool, bool, bool highlighted, bool ticked,
+    void drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<int>& area, bool, bool enabled, bool highlighted, bool ticked,
                             bool, const juce::String& itemText, const juce::String&, const juce::Drawable*, const juce::Colour*) override
     {
         if (soft && (highlighted || ticked))
@@ -190,7 +190,7 @@ public:
         }
         else if (highlighted || ticked)
             draw (g, "dropdown_menu_item_hover", area.toFloat().reduced (3.0f, 0.0f));
-        g.setColour (text);
+        g.setColour (text.withMultipliedAlpha (enabled ? 1.0f : 0.45f));
         g.setFont (font());
         g.drawText (itemText, area.reduced (12, 0), juce::Justification::centredLeft, true);
     }
@@ -279,6 +279,30 @@ public:
 
     void drawButtonText (juce::Graphics& g, juce::TextButton& b, bool over, bool down) override
     {
+        if (b.getName() == "recordingFolders")
+        {
+            juce::Path icon;
+            icon.startNewSubPath (2, 17);
+            icon.lineTo (2, 5);
+            icon.quadraticTo (2, 3, 4, 3);
+            icon.lineTo (9, 3);
+            icon.lineTo (12, 6);
+            icon.lineTo (19, 6);
+            icon.quadraticTo (21, 6, 21, 8);
+            icon.lineTo (21, 10);
+            icon.startNewSubPath (2, 17);
+            icon.lineTo (5, 10);
+            icon.lineTo (23, 10);
+            icon.lineTo (20, 18);
+            icon.quadraticTo (19.5f, 19, 18, 19);
+            icon.lineTo (4, 19);
+            icon.quadraticTo (2, 19, 2, 17);
+            icon.closeSubPath();
+            g.setColour (text);
+            g.strokePath (icon, juce::PathStrokeType (1.7f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded),
+                          juce::AffineTransform::translation (b.getWidth() * 0.5f - 12.5f, b.getHeight() * 0.5f - (down ? 10.0f : 11.0f)));
+            return;
+        }
         if (! soft) { LookAndFeel_V4::drawButtonText (g, b, over, down); return; }
         const bool recording = b.getName() == "record" && b.getToggleState();
         g.setColour ((recording ? accent : text).withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.4f));
