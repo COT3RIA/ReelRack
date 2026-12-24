@@ -6,7 +6,7 @@ if(APPLE)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 endif()
 
-project(ReelRec VERSION 0.7.3)
+project(ReelRec VERSION 0.7.4)
 set(CMAKE_CXX_STANDARD 17)
 if(APPLE)
     enable_language(OBJCXX)

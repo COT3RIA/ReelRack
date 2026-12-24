@@ -763,7 +763,7 @@ public:
         pin.setToggleState (engine.pinned, juce::dontSendNotification);
         pin.onClick = [this] { engine.pinned = pin.getToggleState(); };
         lang.onClick = [this] { engine.language = 1 - engine.language; applyLanguage(); };
-        buildStamp.setText (juce::String ("ReelRec 0.7.3  build ") + __DATE__ + " " + __TIME__, juce::dontSendNotification);
+        buildStamp.setText (juce::String ("ReelRec 0.7.4  build ") + __DATE__ + " " + __TIME__, juce::dontSendNotification);
         buildStamp.setJustificationType (juce::Justification::centred);
         buildStamp.setFont (juce::FontOptions (10.0f));
         buildStamp.setAlpha (0.55f);
