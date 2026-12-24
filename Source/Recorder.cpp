@@ -241,7 +241,7 @@ bool AvRecorder::openPart (int partIndex)
     if (mode == Mode::aviWithAudio)
     {
         avi = std::make_unique<media::AviWriter> (std::move (sink));
-        return avi->begin (width, height, kFps, sampleRate, channels);
+        return avi->begin (width, height, kFps, hasSecond() ? 0 : sampleRate, hasSecond() ? 0 : channels);
     }
 
     wav = std::make_unique<media::WavWriter> (std::move (sink));
@@ -263,7 +263,7 @@ bool AvRecorder::openPart2 (int partIndex)
         return false;
 
     avi2 = std::make_unique<media::AviWriter> (std::move (sink));
-    return avi2->begin (width2, height2, kFps, sampleRate, channels);
+    return avi2->begin (width2, height2, kFps, 0, 0);
 }
 
 juce::String AvRecorder::start (Mode modeToUse, const juce::File& file, int videoWidth, int videoHeight,
@@ -363,6 +363,19 @@ juce::String AvRecorder::start (Mode modeToUse, const juce::File& file, int vide
         return "could not create the file: " + secondFile.getFullPathName();
     }
 
+    if (hasSecond())
+    {
+        const auto audioFile = file.getSiblingFile ("Audio.wav");
+        auto sink = std::make_unique<JuceFileSink> (audioFile);
+        if (sink->isOk())
+            wav = std::make_unique<media::WavWriter> (std::move (sink));
+        if (! wav || ! wav->begin (sampleRate, channels))
+        {
+            abortStart();
+            return "could not create the file: " + audioFile.getFullPathName();
+        }
+    }
+
     if (! startThread())
     {
         abortStart();
@@ -372,18 +385,13 @@ juce::String AvRecorder::start (Mode modeToUse, const juce::File& file, int vide
     return {};
 }
 
-void AvRecorder::pushFrame (const juce::Image& frame)
+void AvRecorder::pushFrame (const juce::Image& frame, const juce::Image& second)
 {
     const juce::ScopedLock sl (frameLock);
     latestFrame = frame;
     newFrame = true;
-}
-
-void AvRecorder::pushFrame2 (const juce::Image& frame)
-{
-    const juce::ScopedLock sl (frameLock);
-    latestFrame2 = frame;
-    newFrame2 = true;
+    latestFrame2 = second;
+    newFrame2 = second.isValid();
 }
 
 void AvRecorder::beginAudio()
@@ -417,19 +425,19 @@ void AvRecorder::finishFiles()
 {
     if (avi != nullptr)
     {
-        avi->finish();
+        if (! avi->finish()) failed.store (true);
         avi.reset();
     }
 
     if (avi2 != nullptr)
     {
-        avi2->finish();
+        if (! avi2->finish()) failed.store (true);
         avi2.reset();
     }
 
     if (wav != nullptr)
     {
-        wav->finish();
+        if (! wav->finish()) failed.store (true);
         wav.reset();
     }
 
@@ -475,7 +483,7 @@ bool AvRecorder::writeVideoFrame2()
 {
     if (avi2->getBytesWritten() > kMaxPartBytes)
     {
-        avi2->finish();
+        if (! avi2->finish()) failed.store (true);
         avi2.reset();
 
         if (! openPart2 (part2 + 1))
@@ -500,7 +508,7 @@ bool AvRecorder::writeVideoFrame()
 {
     if (avi->getBytesWritten() > kMaxPartBytes)
     {
-        avi->finish();
+        if (! avi->finish()) failed.store (true);
         avi.reset();
 
         if (! openPart (part + 1))
@@ -523,10 +531,9 @@ bool AvRecorder::writeVideoFrame()
 
 bool AvRecorder::writePcm (const int16_t* data, int numFrames)
 {
-    const bool ok = (mode == Mode::aviWithAudio)
-                      ? (avi != nullptr && avi->writeAudio (data, (size_t) numFrames)
-                         && (avi2 == nullptr || avi2->writeAudio (data, (size_t) numFrames)))
-                      : (wav != nullptr && wav->write (data, (size_t) numFrames));
+    const bool ok = (hasSecond() || mode == Mode::wavOnly)
+                      ? (wav != nullptr && wav->write (data, (size_t) numFrames))
+                      : (avi != nullptr && avi->writeAudio (data, (size_t) numFrames));
 
     if (! ok)
         failed.store (true);

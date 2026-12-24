@@ -74,7 +74,7 @@ const uint8_t* Screen::grab (int width, int height, bool fill, double ax, double
         const int fullW = (int) bounds.size.width, fullH = (int) bounds.size.height;
         const int left = (int) (ax * fullW), top = (int) (ay * fullH);
         int sw = (int) (aw * fullW), sh = (int) (ah * fullH);
-        if (sw < 2 || sh < 2) { sw = fullW; sh = fullH; }
+        if (sw < 2 || sh < 2 || left < 0 || top < 0 || left > fullW - sw || top > fullH - sh) return nullptr;
         int sx = 0, sy = 0, cw = sw, ch = sh, dx = 0, dy = 0, dw = width, dh = height;
 
         if (fill)

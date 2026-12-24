@@ -65,7 +65,7 @@ const uint8_t* Screen::grab (int width, int height, bool fill, double ax, double
     const int fullW = GetSystemMetrics (SM_CXSCREEN), fullH = GetSystemMetrics (SM_CYSCREEN);
     const int left = (int) (ax * fullW), top = (int) (ay * fullH);
     int sw = (int) (aw * fullW), sh = (int) (ah * fullH);
-    if (sw < 2 || sh < 2) { sw = fullW; sh = fullH; }
+    if (sw < 2 || sh < 2 || left < 0 || top < 0 || left > fullW - sw || top > fullH - sh) return nullptr;
     int sx = 0, sy = 0, cw = sw, ch = sh, dx = 0, dy = 0, dw = width, dh = height;
 
     if (fill)
@@ -79,6 +79,7 @@ const uint8_t* Screen::grab (int width, int height, bool fill, double ax, double
         else                                                  { dw = height * sw / sh; dx = (width - dw) / 2; }
     }
 
+    if (cw < 1 || ch < 1 || dw < 1 || dh < 1) return nullptr;
     PatBlt (s.memory, 0, 0, width, height, BLACKNESS);
     SetStretchBltMode (s.memory, HALFTONE);
     SetBrushOrgEx (s.memory, 0, 0, nullptr);

@@ -26,7 +26,7 @@ namespace
 
     juce::File outputFolder()
     {
-        return juce::File::getSpecialLocation (juce::File::userMoviesDirectory).getChildFile ("ReelRec");
+        return juce::File::getSpecialLocation (juce::File::userMoviesDirectory).getChildFile ("COTERIA ReelRec");
     }
 }
 
@@ -47,14 +47,6 @@ static juce::String ffmpegPath()
 }
 
 // Windows Media Foundation and macOS AVFoundation cannot play GIF, so FFmpeg turns it into a small MP4 once
-#if JUCE_MAC
- #define REEL_FOLDER_EN "Movies/ReelRec"
- #define REEL_FOLDER_RU "Фильмы/ReelRec"
-#else
- #define REEL_FOLDER_EN "Videos/ReelRec"
- #define REEL_FOLDER_RU "Видео/ReelRec"
-#endif
-
 static juce::File gifToVideo (const juce::File& gif)
 {
     auto folder = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
@@ -105,8 +97,11 @@ public:
     {
         juce::Array<juce::File> parts;
         for (auto& source : sources)
+        {
+            parts.add (source);
             source.getParentDirectory().findChildFiles (parts, juce::File::findFiles, false,
-                                                        source.getFileNameWithoutExtension() + "*.avi");
+                                                        source.getFileNameWithoutExtension() + "_part*.avi");
+        }
         bool all = ! parts.isEmpty();
 
         for (auto& avi : parts)
@@ -114,8 +109,12 @@ public:
             auto mp4 = avi.withFileExtension (".mp4");
             juce::StringArray command { ffmpegPath(),
                                         "-y", "-loglevel", "error", "-nostdin", "-i", avi.getFullPathName(),
-                                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-                                        "-c:a", "aac", "-b:a", "320k", mp4.getFullPathName() };
+                                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p" };
+            if (sources.size() == 2)
+                command.add ("-an");
+            else
+                command.addArray (juce::StringArray { "-c:a", "aac", "-b:a", "320k" });
+            command.add (mp4.getFullPathName());
             juce::ChildProcess process;
             bool ok = process.start (command);
             if (ok)
@@ -156,6 +155,7 @@ public:
     juce::String status { "Ready" };
     bool editorOpen = false;
     std::atomic<bool> sync { false }, hostPlaying { false };
+    std::atomic<bool> openAfterRecording { true };
     int editorWidth = 360;
     int theme = 6;
     bool pinned = false;
@@ -213,6 +213,7 @@ public:
     // Size of the screen-only file: the shape of the selected area, long side 1920, even numbers (H.264 needs them)
     juce::Point<int> screenFileSize() const
     {
+        if (fill.load()) return { kWidth * 1920 / kScreenH, 1920 };
         double displayAspect = 16.0 / 9.0;
         if (auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
             if (display->totalArea.getHeight() > 0)
@@ -231,12 +232,23 @@ public:
         if (converter.isThreadRunning()) { status = "Wait, saving the previous video"; return; }
         if (hostAudio.getSampleRate() <= 0.0) { status = "No DAW audio yet, press Play once"; return; }
 
-        auto folder = outputFolder();
-        folder.createDirectory();
-        const auto stamp = juce::Time::getCurrentTime().formatted ("%Y-%m-%d_%H-%M-%S");
+        poll(); // Finish any pending notification before replacing the previous file path.
+        const auto stamp = juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S");
         const bool twoFiles = separate.load();
-        file = folder.getChildFile (stamp + (twoFiles ? "_screen.avi" : ".avi"));
-        fileCam = twoFiles ? folder.getChildFile (stamp + "_camera.avi") : juce::File();
+        auto folder = outputFolder().getChildFile (twoFiles ? "Sessions" : "Exports");
+        if (twoFiles)
+            folder = folder.getNonexistentChildFile (stamp, "", true);
+        if (folder.createDirectory().failed()) { status = "Cannot create recording folder"; return; }
+        if (twoFiles)
+            file = folder.getChildFile ("Screen.avi");
+        else
+        {
+            const auto base = "ReelRec " + stamp;
+            file = folder.getChildFile (base + ".avi");
+            for (int i = 2; file.exists() || file.withFileExtension (".mp4").exists(); ++i)
+                file = folder.getChildFile (base + " (" + juce::String (i) + ").avi");
+        }
+        fileCam = twoFiles ? folder.getChildFile ("Camera.avi") : juce::File();
 
         AudioSettings audio;
         audio.source = AudioSettings::Source::host;
@@ -273,9 +285,9 @@ public:
             const juce::ScopedLock sl (lock);
             finished = std::move (recorder);
         }
-        const bool failed = finished->hasFailed();
         finished->stop();
-        converter.convert (file, recSeparate ? fileCam : juce::File());
+        const bool failed = finished->hasFailed();
+        if (! failed) converter.convert (file, recSeparate ? fileCam : juce::File());
         status = failed ? "Write error (disk full?)" : "Making MP4...";
         releaseIfIdle();
     }
@@ -284,8 +296,10 @@ public:
     {
         if (const int r = converter.result.exchange (0))
         {
-            status = r == 1 ? "Saved MP4 to " REEL_FOLDER_EN : "Saved AVI to " REEL_FOLDER_EN " (FFmpeg failed)";
-            outputFolder().startAsProcess();
+            status = recSeparate ? "Saved to Sessions" : "Saved to Exports";
+            if (r != 1) status = recSeparate ? "AVI in Sessions (FFmpeg failed)" : "AVI in Exports (FFmpeg failed)";
+            if (openAfterRecording.load())
+                file.getParentDirectory().startAsProcess();
         }
     }
 
@@ -341,7 +355,7 @@ private:
 
     void run() override
     {
-        cap::Screen screen, screenFile;
+        cap::Screen screen;
         std::unique_ptr<cap::Video> video;
         juce::String openedPath;
         juce::Image videoFrame;
@@ -371,7 +385,19 @@ private:
             }
             else if (status == "Allow Screen Recording for your DAW in System Settings")
                 status = "Ready";
-            if (const auto* grabbed = screen.grab (kWidth, kScreenH, fill, part.getX(), part.getY(), part.getWidth(), part.getHeight()))
+            juce::Image screenImage, cameraImage;
+            const bool twoFiles = recording && recSeparate;
+            if (twoFiles)
+            {
+                // Capture once, so the file and preview share the exact same pixels and crop.
+                const int sw = recW, sh = recH;
+                screenImage = juce::Image (juce::Image::RGB, sw, sh, true, juce::SoftwareImageType());
+                if (const auto* grabbed = screen.grab (sw, sh, fill, part.getX(), part.getY(), part.getWidth(), part.getHeight()))
+                    copyBGRA (grabbed, screenImage, 0, sw, sh);
+                juce::Graphics g (canvas);
+                g.drawImageWithin (screenImage, 0, screenY, kWidth, kScreenH, juce::RectanglePlacement::centred);
+            }
+            else if (const auto* grabbed = screen.grab (kWidth, kScreenH, fill, part.getX(), part.getY(), part.getWidth(), part.getHeight()))
                 copyBGRA (grabbed, canvas, screenY, kWidth, kScreenH);
 
             juce::Image source;
@@ -411,16 +437,8 @@ private:
                              juce::RectanglePlacement (juce::RectanglePlacement::fillDestination));
             }
 
-            // "two files": the screen and the camera are recorded as separate pictures, taken at this very moment
-            juce::Image screenImage, cameraImage;
-            const bool twoFiles = recording && recSeparate;
             if (twoFiles)
             {
-                const int sw = recW, sh = recH;
-                screenImage = juce::Image (juce::Image::RGB, sw, sh, true, juce::SoftwareImageType());
-                if (const auto* grabbed = screenFile.grab (sw, sh, false, part.getX(), part.getY(), part.getWidth(), part.getHeight()))
-                    copyBGRA (grabbed, screenImage, 0, sw, sh);
-
                 cameraImage = juce::Image (juce::Image::RGB, kCamFileW, kCamFileH, true, juce::SoftwareImageType());
                 if (source.isValid())
                 {
@@ -439,8 +457,7 @@ private:
                     {
                         if (screenImage.isValid() && cameraImage.isValid())
                         {
-                            recorder->pushFrame (screenImage);
-                            recorder->pushFrame2 (cameraImage);
+                            recorder->pushFrame (screenImage, cameraImage);
                         }
                     }
                     else
@@ -520,6 +537,7 @@ public:
         x.setAttribute ("ax", a.getX());     x.setAttribute ("ay", a.getY());
         x.setAttribute ("aw", a.getWidth()); x.setAttribute ("ah", a.getHeight());
         x.setAttribute ("sync", engine.sync.load());
+        x.setAttribute ("openAfterRecording", engine.openAfterRecording.load());
         x.setAttribute ("size", engine.editorWidth);
         x.setAttribute ("theme", engine.theme);
         x.setAttribute ("pinned", engine.pinned);
@@ -540,6 +558,7 @@ public:
             engine.setArea ({ x->getDoubleAttribute ("ax"), x->getDoubleAttribute ("ay"),
                               x->getDoubleAttribute ("aw", 1.0), x->getDoubleAttribute ("ah", 1.0) });
             engine.sync = x->getBoolAttribute ("sync");
+            engine.openAfterRecording = x->getBoolAttribute ("openAfterRecording", true);
             engine.theme = juce::jlimit (0, 6, x->getIntAttribute ("theme", 6));
             engine.pinned = x->getBoolAttribute ("pinned", false);
             engine.language = juce::jlimit (0, 1, x->getIntAttribute ("lang", engine.language));
@@ -691,6 +710,8 @@ public:
 
         sync.setToggleState (engine.sync, juce::dontSendNotification);
         sync.onClick = [this] { engine.sync = sync.getToggleState(); };
+        openFolder.setToggleState (engine.openAfterRecording.load(), juce::dontSendNotification);
+        openFolder.onClick = [this] { engine.openAfterRecording = openFolder.getToggleState(); };
 
         offset.setRange (-2000, 2000, 10);
         offset.setValue (engine.offsetMs, juce::dontSendNotification);
@@ -705,7 +726,7 @@ public:
         pin.setToggleState (engine.pinned, juce::dontSendNotification);
         pin.onClick = [this] { engine.pinned = pin.getToggleState(); };
         lang.onClick = [this] { engine.language = 1 - engine.language; applyLanguage(); };
-        buildStamp.setText (juce::String ("ReelRec 0.7.0  build ") + __DATE__ + " " + __TIME__, juce::dontSendNotification);
+        buildStamp.setText (juce::String ("ReelRec 0.7.2  build ") + __DATE__ + " " + __TIME__, juce::dontSendNotification);
         buildStamp.setJustificationType (juce::Justification::centred);
         buildStamp.setFont (juce::FontOptions (10.0f));
         buildStamp.setAlpha (0.55f);
@@ -735,14 +756,14 @@ public:
         }
     }
 
-    // the panel is laid out at the theme size (360x470) and scaled with the window
+    // Scale the settings panel with the preview.
     void resized() override
     {
         engine.editorWidth = getWidth();
         const float scale = (float) (getWidth() - 12) / 360.0f;
         // one shared row under the mode switch: camera + reload (webcam) or choose file (video)
         const bool videoMode = engine.useVideo;
-        const int d = 40;
+        const int d = 14;
         panel.setBounds (0, 0, 360, 502 - d);
         panel.setTransform (juce::AffineTransform::scale (scale).translated (6.0f, 6.0f));
 
@@ -755,11 +776,12 @@ public:
         cameras.setBounds (16, 76, 210, 32);
         reload.setBounds (232, 76, 112, 32);
         choose.setBounds (16, 76, 328, 32);
-        position.setBounds (16, 156 - d, 328, 32);
-        selectArea.setBounds (16, 196 - d, 160, 32);
-        fullScreen.setBounds (184, 196 - d, 160, 32);
-        fill.setBounds (16, 242 - d, 328, 24);
-        sync.setBounds (16, 268 - d, 328, 24);
+        position.setBounds (16, 116, 328, 32);
+        selectArea.setBounds (16, 156, 160, 32);
+        fullScreen.setBounds (184, 156, 160, 32);
+        fill.setBounds (16, 202, 328, 24);
+        sync.setBounds (16, 228, 328, 24);
+        openFolder.setBounds (16, 254, 328, 24);
         offsetLabel.setBounds (12, 304 - d, 130, 24);
         offset.setBounds (140, 304 - d, 204, 24);
         recMode.setBounds (16, 336 - d, 328, 32);
@@ -780,7 +802,7 @@ private:
     std::vector<juce::Component*> items()
     {
         return { &source, &cameras, &reload, &choose, &position, &selectArea, &fullScreen,
-                 &fill, &sync, &offsetLabel, &offset, &recMode, &record, &themes, &status, &pin, &lang, &buildStamp };
+                 &fill, &sync, &openFolder, &offsetLabel, &offset, &recMode, &record, &themes, &status, &pin, &lang, &buildStamp };
     }
 
     juce::String tr (const char* en, const char* ru) const
@@ -798,8 +820,11 @@ private:
             { "No DAW audio yet, press Play once", "Звука DAW пока нет: один раз нажмите Play" },
             { "Write error (disk full?)", "Ошибка записи (нет места на диске?)" },
             { "Making MP4...", "Делаю MP4..." },
-            { "Saved MP4 to " REEL_FOLDER_EN, "MP4 сохранён в " REEL_FOLDER_RU },
-            { "Saved AVI to " REEL_FOLDER_EN " (FFmpeg failed)", "AVI сохранён в " REEL_FOLDER_RU " (FFmpeg не сработал)" },
+            { "Cannot create recording folder", "Не удалось создать папку записи" },
+            { "Saved to Sessions", "Сохранено в Sessions" },
+            { "Saved to Exports", "Сохранено в Exports" },
+            { "AVI in Sessions (FFmpeg failed)", "AVI в Sessions (ошибка FFmpeg)" },
+            { "AVI in Exports (FFmpeg failed)", "AVI в Exports (ошибка FFmpeg)" },
             { "Allow Screen Recording for your DAW in System Settings", "Разрешите DAW запись экрана: Системные настройки, Конфиденциальность" },
             { "Could not open this GIF", "Не удалось открыть этот GIF" } };
         for (const auto& e : table)
@@ -824,7 +849,7 @@ private:
 
         recMode.clear (juce::dontSendNotification);
         recMode.addItem (tr ("One file (9:16)", "Один файл (9:16)"), 1);
-        recMode.addItem (tr ("Two files: screen + camera", "Два файла: экран + камера"), 2);
+        recMode.addItem (tr ("Screen + camera + WAV", "Экран + камера + WAV"), 2);
         recMode.setSelectedId (engine.separate ? 2 : 1, juce::dontSendNotification);
 
         themes.clear (juce::dontSendNotification);
@@ -837,6 +862,7 @@ private:
         fullScreen.setButtonText (tr ("Full screen", "Весь экран"));
         fill.setButtonText (tr ("Crop screen to fill", "Обрезать экран по рамке"));
         sync.setButtonText (tr ("Record with DAW Play", "Запись вместе с Play в DAW"));
+        openFolder.setButtonText (tr ("Open folder after recording", "Открывать папку после записи"));
         offsetLabel.setText (tr ("Audio offset, ms", "Сдвиг звука, мс"), juce::dontSendNotification);
         pin.setButtonText (tr ("Pin", "Закрепить"));
         lang.setButtonText (tr ("Language: EN", "Язык: RU"));
@@ -860,7 +886,9 @@ private:
             visibleControls = show;
             panel.setVisible (show);
         }
+        fill.setEnabled (! engine.isRecording() || ! engine.separate.load());
         recMode.setEnabled (! engine.isRecording());
+        openFolder.setToggleState (engine.openAfterRecording.load(), juce::dontSendNotification);
         record.setButtonText (engine.isRecording() ? tr ("STOP", "СТОП") : tr ("RECORD", "ЗАПИСЬ"));
         record.setToggleState (engine.isRecording(), juce::dontSendNotification);
         status.setText (translateStatus (engine.status), juce::dontSendNotification);
@@ -875,6 +903,7 @@ private:
     juce::TextButton reload { "Reload camera" }, choose { "Choose video or GIF..." }, selectArea { "Select area" },
                      fullScreen { "Full screen" }, record { "RECORD" };
     juce::ToggleButton fill { "Crop screen to fill" }, sync { "Record with DAW Play" };
+    juce::ToggleButton openFolder;
     juce::Slider offset { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::Label offsetLabel, status, buildStamp;
     bool visibleControls = true;

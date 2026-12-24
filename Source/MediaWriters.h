@@ -1,7 +1,7 @@
 #pragma once
 
 // Запись медиафайлов без зависимостей от JUCE (только стандартная библиотека):
-//  - AviWriter: AVI (MJPEG-видео + PCM 16 бит), заголовки и индекс пишутся по классической схеме AVI 1.0
+//  - AviWriter: AVI (MJPEG-видео, опционально PCM 16 бит), заголовки и индекс пишутся по классической схеме AVI 1.0
 //  - WavWriter: WAV (PCM 16 бит)
 // Работа с файлом идёт через интерфейс Sink, чтобы в плагине можно было использовать juce::FileOutputStream
 // (это важно для путей с кириллицей на Windows).
@@ -64,7 +64,7 @@ public:
     bool begin (int widthPx, int heightPx, int framesPerSecond, int audioSampleRate, int audioChannels)
     {
         if (sink == nullptr || widthPx <= 0 || heightPx <= 0 || framesPerSecond <= 0
-            || audioSampleRate <= 0 || audioChannels <= 0)
+            || audioSampleRate < 0 || audioChannels < 0 || (audioSampleRate == 0) != (audioChannels == 0))
             return false;
 
         channels = audioChannels;
@@ -91,11 +91,11 @@ public:
         put32 (h, (uint32_t) (1000000 / framesPerSecond)); // dwMicroSecPerFrame
         put32 (h, 0);                                      // dwMaxBytesPerSec
         put32 (h, 0);                                      // dwPaddingGranularity
-        put32 (h, 0x10 | 0x100);                           // AVIF_HASINDEX | AVIF_ISINTERLEAVED
+        put32 (h, channels ? 0x110 : 0x10);                           // AVIF_HASINDEX | AVIF_ISINTERLEAVED
         avihTotalFramesPos = h.size();
         put32 (h, 0);                                      // dwTotalFrames
         put32 (h, 0);                                      // dwInitialFrames
-        put32 (h, 2);                                      // dwStreams
+        put32 (h, channels ? 2 : 1); // dwStreams
         put32 (h, 1 << 20);                                // dwSuggestedBufferSize
         put32 (h, (uint32_t) widthPx);
         put32 (h, (uint32_t) heightPx);
@@ -136,38 +136,41 @@ public:
         put32 (h, 0); put32 (h, 0); put32 (h, 0); put32 (h, 0);
         patch32 (h, strlVSizePos, (uint32_t) (h.size() - strlVSizePos - 4));
 
-        // --- LIST 'strl' (аудио)
-        putTag (h, "LIST");
-        const size_t strlASizePos = h.size();
-        put32 (h, 0);
-        putTag (h, "strl");
+        if (channels > 0)
+        {
+            // --- LIST 'strl' (аудио)
+            putTag (h, "LIST");
+            const size_t strlASizePos = h.size();
+            put32 (h, 0);
+            putTag (h, "strl");
 
-        putTag (h, "strh");
-        put32 (h, 56);
-        putTag (h, "auds");
-        put32 (h, 0);                          // handler
-        put32 (h, 0);                          // flags
-        put16 (h, 0); put16 (h, 0);
-        put32 (h, 0);                          // initial frames
-        put32 (h, blockAlign);                 // scale
-        put32 (h, blockAlign * (uint32_t) audioSampleRate); // rate = байт в секунду
-        put32 (h, 0);                          // start
-        audioLengthPos = h.size();
-        put32 (h, 0);                          // length (число отсчётов)
-        put32 (h, 1 << 16);
-        put32 (h, 0xFFFFFFFFu);
-        put32 (h, blockAlign);                 // sample size
-        put16 (h, 0); put16 (h, 0); put16 (h, 0); put16 (h, 0);
+            putTag (h, "strh");
+            put32 (h, 56);
+            putTag (h, "auds");
+            put32 (h, 0);                          // handler
+            put32 (h, 0);                          // flags
+            put16 (h, 0); put16 (h, 0);
+            put32 (h, 0);                          // initial frames
+            put32 (h, blockAlign);                 // scale
+            put32 (h, blockAlign * (uint32_t) audioSampleRate); // rate = байт в секунду
+            put32 (h, 0);                          // start
+            audioLengthPos = h.size();
+            put32 (h, 0);                          // length (число отсчётов)
+            put32 (h, 1 << 16);
+            put32 (h, 0xFFFFFFFFu);
+            put32 (h, blockAlign);                 // sample size
+            put16 (h, 0); put16 (h, 0); put16 (h, 0); put16 (h, 0);
 
-        putTag (h, "strf");
-        put32 (h, 16);
-        put16 (h, 1);                          // WAVE_FORMAT_PCM
-        put16 (h, (uint16_t) audioChannels);
-        put32 (h, (uint32_t) audioSampleRate);
-        put32 (h, blockAlign * (uint32_t) audioSampleRate); // avg bytes per sec
-        put16 (h, (uint16_t) blockAlign);
-        put16 (h, 16);                         // bits per sample
-        patch32 (h, strlASizePos, (uint32_t) (h.size() - strlASizePos - 4));
+            putTag (h, "strf");
+            put32 (h, 16);
+            put16 (h, 1);                          // WAVE_FORMAT_PCM
+            put16 (h, (uint16_t) audioChannels);
+            put32 (h, (uint32_t) audioSampleRate);
+            put32 (h, blockAlign * (uint32_t) audioSampleRate); // avg bytes per sec
+            put16 (h, (uint16_t) blockAlign);
+            put16 (h, 16);                         // bits per sample
+            patch32 (h, strlASizePos, (uint32_t) (h.size() - strlASizePos - 4));
+        }
 
         patch32 (h, hdrlSizePos, (uint32_t) (h.size() - hdrlSizePos - 4));
 
@@ -197,6 +200,7 @@ public:
     // samples: чередующиеся отсчёты int16, numFrames = число отсчётов на канал
     bool writeAudio (const int16_t* samples, size_t numFrames)
     {
+        if (channels == 0) return false;
         if (numFrames == 0)
             return true;
 
@@ -252,7 +256,7 @@ public:
         ok = ok && patch (moviSizePos, (uint32_t) (idxPos - (int64_t) (moviSizePos + 4)));
         ok = ok && patch (avihTotalFramesPos, (uint32_t) videoFrames);
         ok = ok && patch (videoLengthPos, (uint32_t) videoFrames);
-        ok = ok && patch (audioLengthPos, (uint32_t) audioSamples);
+        if (channels > 0) ok = ok && patch (audioLengthPos, (uint32_t) audioSamples);
         ok = ok && sink->seek (endPos);
 
         return ok;

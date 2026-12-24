@@ -83,15 +83,13 @@ public:
 
     // Возвращает текст ошибки или пустую строку. Для aviWithAudio нужен размер кадров камеры.
     // secondFile (optional, only for aviWithAudio): a second AVI with its own picture. Both files are written
-    // by the same loop with the same frame clock and the same sound, so they stay frame-accurate in sync.
+    // by the same loop with the same frame clock and a shared external Audio.wav, so they stay frame-accurate in sync.
     juce::String start (Mode modeToUse, const juce::File& file, int videoWidth, int videoHeight,
                         const AudioSettings& audio,
                         const juce::File& secondFile = {}, int secondWidth = 0, int secondHeight = 0);
 
     // Новый кадр камеры (только для aviWithAudio). Кадр после передачи не менять.
-    void pushFrame (const juce::Image& frame);
-    // Picture for the second file (call together with pushFrame)
-    void pushFrame2 (const juce::Image& frame);
+    void pushFrame (const juce::Image& frame, const juce::Image& second = {});
 
     // Только для wavOnly: источник звука уже открыт, но звук в файл не пишется, пока не вызван этот метод.
     // Вызывать сразу после запуска записи видео камерой, чтобы начало звука совпало с началом видео.
@@ -136,7 +134,7 @@ private:
     std::unique_ptr<media::AviWriter> avi;
     std::unique_ptr<media::WavWriter> wav;
 
-    // second picture / second file (same clock and sound as the first)
+    // second picture / second file (same clock as the first)
     juce::File baseFile2;
     int width2 = 0, height2 = 0, part2 = 1;
     std::unique_ptr<media::AviWriter> avi2;
