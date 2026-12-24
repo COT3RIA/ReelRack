@@ -774,7 +774,8 @@ public:
         setResizeLimits (270, 480, 720, 1280);
         getConstrainer()->setFixedAspectRatio (9.0 / 16.0);
         setSize (width, width * 16 / 9);
-        startTimerHz (20);
+        showUntilMs = juce::Time::getMillisecondCounter() + 3000;
+        startTimerHz (30);
     }
 
     ~Editor() override { stopTimer(); picker.reset(); setLookAndFeel (nullptr); engine.close(); }
@@ -950,16 +951,32 @@ private:
         cameras.setText (engine.cameraName, juce::dontSendNotification);
     }
 
-    // controls are shown only while the mouse is over the plugin
+    // Match CAM's overlay timing. The preview and recording indicator stay opaque.
+    void updatePanel()
+    {
+        const auto now = juce::Time::getMillisecondCounter();
+        const bool active = foldersOpen || engine.pinned || isMouseOver (true)
+                            || source.isPopupActive() || cameras.isPopupActive()
+                            || position.isPopupActive() || recMode.isPopupActive()
+                            || themes.isPopupActive() || offset.isMouseButtonDown();
+
+        if (active)
+            showUntilMs = now + 500;
+
+        const bool show = active || static_cast<juce::int32> (showUntilMs - now) > 0;
+        const float next = show ? juce::jmin (1.0f, panelAlpha + 0.20f)
+                                : juce::jmax (0.0f, panelAlpha - 0.07f);
+        if (next != panelAlpha)
+        {
+            panelAlpha = next;
+            panel.setAlpha (panelAlpha);
+            panel.setVisible (panelAlpha > 0.01f);
+        }
+    }
+
     void timerCallback() override
     {
-        const bool show = foldersOpen || engine.pinned || isMouseOver (true) || source.isPopupActive() || cameras.isPopupActive()
-                          || position.isPopupActive() || recMode.isPopupActive() || themes.isPopupActive() || offset.isMouseButtonDown();
-        if (show != visibleControls)
-        {
-            visibleControls = show;
-            panel.setVisible (show);
-        }
+        updatePanel();
         fill.setEnabled (! engine.isRecording() || ! engine.separate.load());
         recMode.setEnabled (! engine.isRecording());
         openFolder.setToggleState (engine.openAfterRecording.load(), juce::dontSendNotification);
@@ -980,7 +997,8 @@ private:
     juce::ToggleButton openFolder;
     juce::Slider offset { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::Label offsetLabel, status, buildStamp;
-    bool visibleControls = true;
+    juce::uint32 showUntilMs = 0;
+    float panelAlpha = 1.0f;
     bool foldersOpen = false;
     std::unique_ptr<juce::FileChooser> chooser;
     std::unique_ptr<AreaPicker> picker;
